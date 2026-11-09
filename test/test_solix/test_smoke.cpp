@@ -1,0 +1,25 @@
+#include <unity.h>
+
+void setUp() {}
+void tearDown() {}
+
+static void test_smoke_true() { TEST_ASSERT_TRUE(true); }
+
+void run_packet_tests();
+void run_tlv_tests();
+void run_telemetry_tests();
+void run_fragment_tests();
+void run_crypto_fake_tests();
+void run_session_tests();
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_smoke_true);
+  run_packet_tests();
+  run_tlv_tests();
+  run_telemetry_tests();
+  run_fragment_tests();
+  run_crypto_fake_tests();
+  run_session_tests();
+  return UNITY_END();
+}
