@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -10,6 +11,7 @@
 
 #include "ble/central.hpp"
 #include "board/board.hpp"
+#include "board/button_logic.hpp"
 #include "board/display.hpp"
 #include "board/touch.hpp"
 #include "ble/link_fsm.hpp"
@@ -63,6 +65,8 @@ bool g_haveFound = false;
 SemaphoreHandle_t g_snapMutex;
 ui::Snapshot g_snapshot;
 ui::AcGesture g_gesture;
+board::ButtonLogic g_button;
+board::BacklightPolicy g_backlight;
 
 void publishSnapshot(const ble::LinkFsm& fsm) {
   xSemaphoreTake(g_snapMutex, portMAX_DELAY);
@@ -89,13 +93,27 @@ void post(ble::Event::Kind kind, solix::Bytes data = {}) {
 
 void onTick(void*) {
   post(ble::Event::Tick);
-  // Interim (until the touch UI lands): a short press of the side button
-  // triggers re-pair when the gauge reports "bound elsewhere" / "bind failed".
-  static bool wasDown = false;
-  bool down = board::buttonPressed();
-  if (down && !wasDown) post(ble::Event::UserTapRepair);
-  wasDown = down;
+  const uint32_t now = nowMs();
+  switch (g_button.update(board::buttonPressed(), now)) {
+    case board::ButtonLogic::Out::Wake:
+      g_backlight.activity(now);
+      break;
+    case board::ButtonLogic::Out::FactoryReset:
+      ESP_LOGW(TAG, "factory reset: clearing pairing and rebooting");
+      store::clearSettings();
+      esp_restart();
+      break;
+    default:
+      break;
+  }
+  board::setBacklight(g_backlight.percent(now));
+  xSemaphoreTake(g_snapMutex, portMAX_DELAY);
+  g_snapshot.backlightDimmed = g_backlight.dimmed(now);
+  xSemaphoreGive(g_snapMutex);
 }
+
+// Any touch counts as activity (wakes the backlight).
+void onTouchPressed(lv_event_t*) { g_backlight.activity(nowMs()); }
 
 void logTelemetry(const solix::Telemetry& t) {
   ESP_LOGI(TAG, "soc=%d%% chg=%d in=%dW out=%dW ac=%d tleft=%d(0.1h) temp=%dC", t.soc ? *t.soc : -1,
@@ -162,6 +180,7 @@ extern "C" void app_main() {
            static_cast<unsigned long>(unixNow()));
   esp_log_level_set("central", ESP_LOG_DEBUG);
 
+  g_snapMutex = xSemaphoreCreateMutex();
   g_settings = store::loadSettings();
   ESP_LOGI(TAG, "client uuid %s, bound=%d, addr=%s", g_settings.clientUuid, g_settings.bound,
            g_settings.hasAddr ? solix::toHex(g_settings.addr, 6).c_str() : "none");
@@ -169,14 +188,15 @@ extern "C" void app_main() {
   board::boardInit();
   board::displayInit();
   board::touchInit();
-  g_snapMutex = xSemaphoreCreateMutex();
   {
     ui::ScreenCallbacks scb;
     scb.onTapRepair = [] { post(ble::Event::UserTapRepair); };
     scb.onAcToggle = [] { post(ble::Event::UserAcToggle); };
     ui::screenCreate(g_gesture, std::move(scb));
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
+    if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
+  g_backlight.activity(nowMs());
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
   esp_log_level_set("touch", ESP_LOG_DEBUG);
 
