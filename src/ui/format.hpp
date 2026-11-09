@@ -1,0 +1,24 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "ble/link_fsm.hpp"
+#include "solix/telemetry.hpp"
+
+namespace ui {
+
+enum class RingColor { Green, Amber, Red, Grey };
+
+// "4h 10m to empty" / "1h 05m to full" / "—" (idle, absent or zero)
+std::string formatTimeRemaining(std::optional<uint16_t> tenths, solix::ChargingStatus status);
+// "318 W" / "— W"
+std::string formatWatts(std::optional<uint16_t> watts);
+// >=20 Green, 10-19 Amber, <10 Red; Grey when disconnected or unknown
+RingColor ringColor(std::optional<uint8_t> soc, bool connected);
+// Line shown in place of time remaining when not Live; "" when Live
+std::string statusLine(ble::LinkState s);
+// Text inside the AC pill (the power symbol is added by the screen)
+std::string acPillText(std::optional<bool> acOn, ble::AcCmdState cmd);
+
+}  // namespace ui

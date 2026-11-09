@@ -13,9 +13,13 @@ void run_crypto_fake_tests();
 void run_session_tests();
 void run_command_tests();
 void run_link_fsm_tests();
+void run_format_tests();
+void run_ac_gesture_tests();
 void run_session_tests();
 void run_command_tests();
 void run_link_fsm_tests();
+void run_format_tests();
+void run_ac_gesture_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -28,8 +32,12 @@ int main(int, char**) {
   run_session_tests();
   run_command_tests();
   run_link_fsm_tests();
+  run_format_tests();
+  run_ac_gesture_tests();
   run_session_tests();
   run_command_tests();
   run_link_fsm_tests();
+  run_format_tests();
+  run_ac_gesture_tests();
   return UNITY_END();
 }
