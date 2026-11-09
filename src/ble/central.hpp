@@ -1,0 +1,32 @@
+#pragma once
+#ifndef HOST_TEST
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "solix/bytes.hpp"
+
+namespace ble {
+
+struct CentralCallbacks {
+  std::function<void(const uint8_t addr[6], uint8_t type, const std::string& name)> onFound;
+  std::function<void()> onConnected;      // after MTU, discovery and CCCD subscription
+  std::function<void()> onDisconnected;
+  std::function<void(const solix::Bytes&)> onNotify;
+};
+
+// NimBLE central: scans for Anker SOLIX devices (16-bit service UUID 0xFF09),
+// connects, discovers the command/telemetry characteristics and relays bytes.
+class Central {
+ public:
+  void init(CentralCallbacks cb);
+  void startScan();
+  void stopScan();
+  void connect(const uint8_t addr[6], uint8_t type);
+  void disconnect();
+  bool write(const solix::Bytes& packet);
+  bool connected() const;
+};
+
+}  // namespace ble
+#endif
