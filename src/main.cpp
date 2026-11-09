@@ -2,7 +2,6 @@
 #include <ctime>
 #include <memory>
 
-#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -10,6 +9,9 @@
 #include "freertos/task.h"
 
 #include "ble/central.hpp"
+#include "board/board.hpp"
+#include "board/display.hpp"
+#include "board/touch.hpp"
 #include "ble/link_fsm.hpp"
 #include "config.hpp"
 #include "solix/bytes.hpp"
@@ -66,7 +68,7 @@ void onTick(void*) {
   // Interim (until the touch UI lands): a short press of the side button
   // triggers re-pair when the gauge reports "bound elsewhere" / "bind failed".
   static bool wasDown = false;
-  bool down = gpio_get_level(static_cast<gpio_num_t>(pins::BUTTON)) == 0;
+  bool down = board::buttonPressed();
   if (down && !wasDown) post(ble::Event::UserTapRepair);
   wasDown = down;
 }
@@ -139,11 +141,20 @@ extern "C" void app_main() {
   ESP_LOGI(TAG, "client uuid %s, bound=%d, addr=%s", g_settings.clientUuid, g_settings.bound,
            g_settings.hasAddr ? solix::toHex(g_settings.addr, 6).c_str() : "none");
 
-  gpio_config_t btn = {};
-  btn.pin_bit_mask = 1ULL << pins::BUTTON;
-  btn.mode = GPIO_MODE_INPUT;
-  btn.pull_up_en = GPIO_PULLUP_ENABLE;
-  gpio_config(&btn);
+  board::boardInit();
+  board::displayInit();
+  board::touchInit();
+  {
+    lv_obj_t* scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0b0f14), 0);
+    lv_obj_t* label = lv_label_create(scr);
+    lv_label_set_text(label, "solix-gauge");
+    lv_obj_set_style_text_color(label, lv_color_hex(0xe8eef5), 0);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
+    lv_obj_center(label);
+  }
+  xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
+  esp_log_level_set("touch", ESP_LOG_DEBUG);
 
   g_events = xQueueCreate(16, sizeof(ble::Event*));
 

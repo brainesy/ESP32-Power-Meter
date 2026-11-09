@@ -11,5 +11,6 @@ endforeach()
 idf_component_register(
   SRC_DIRS ${_src_dirs}
   INCLUDE_DIRS "."
-  REQUIRES bt mbedtls nvs_flash esp_timer driver esp_lcd
+  REQUIRES bt mbedtls nvs_flash esp_timer driver esp_lcd esp_driver_spi esp_driver_i2c esp_driver_ledc esp_driver_gpio
+          lvgl__lvgl espressif__esp_lcd_gc9a01 espressif__esp_lcd_touch espressif__esp_lcd_touch_cst816s
 )

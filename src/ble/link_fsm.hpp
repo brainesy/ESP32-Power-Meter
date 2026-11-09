@@ -38,6 +38,7 @@ struct Action {
   Kind kind;
   solix::Bytes data;   // Write: packet bytes
   std::string text;    // Log
+  Action(Kind k, solix::Bytes d = {}, std::string t = {}) : kind(k), data(std::move(d)), text(std::move(t)) {}
 };
 
 // Pure connection lifecycle (spec: Behaviour / Connection lifecycle). All time

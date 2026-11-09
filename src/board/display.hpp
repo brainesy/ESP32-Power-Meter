@@ -1,0 +1,20 @@
+#pragma once
+#ifndef HOST_TEST
+#include "lvgl.h"
+
+namespace board {
+
+// GC9A01 over SPI with an LVGL display using two partial 240x40 buffers.
+void displayInit();
+lv_display_t* lvDisplay();
+
+// LVGL is not thread safe: hold this lock around any lv_* call from a task
+// other than uiTask.
+void lvglLock();
+void lvglUnlock();
+
+// FreeRTOS task body: runs lv_timer_handler under the lock.
+void uiTask(void*);
+
+}  // namespace board
+#endif
