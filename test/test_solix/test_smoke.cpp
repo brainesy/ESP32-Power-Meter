@@ -11,6 +11,7 @@ void run_telemetry_tests();
 void run_fragment_tests();
 void run_crypto_fake_tests();
 void run_session_tests();
+void run_session_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -20,6 +21,7 @@ int main(int, char**) {
   run_telemetry_tests();
   run_fragment_tests();
   run_crypto_fake_tests();
+  run_session_tests();
   run_session_tests();
   return UNITY_END();
 }
