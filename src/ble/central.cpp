@@ -41,7 +41,7 @@ int gapEvent(struct ble_gap_event* ev, void* arg);
 void beginScan() {
   if (!g_synced) return;
   struct ble_gap_disc_params p = {};
-  p.passive = 1;
+  p.passive = 0;  // active: the 0xFF09 UUID or name may live in the scan response
   p.filter_duplicates = 1;
   p.itvl = 0x50;
   p.window = 0x30;

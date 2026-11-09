@@ -18,6 +18,7 @@
 #include "config.hpp"
 #include "solix/bytes.hpp"
 #include "solix/crypto_mbedtls.hpp"
+#include "store/epoch.hpp"
 #include "store/settings.hpp"
 #include "ui/ac_gesture.hpp"
 #include "ui/model.hpp"
@@ -47,10 +48,9 @@ uint32_t buildEpoch() {
   return static_cast<uint32_t>(days * 86400L + hh * 3600 + mm * 60 + ss);
 }
 
-uint32_t unixNow() {
-  static const uint32_t base = buildEpoch();
-  return base + static_cast<uint32_t>(esp_timer_get_time() / 1000000);
-}
+uint32_t g_epochBase = 0;  // set after settings load; see store::chooseStartEpoch
+
+uint32_t unixNow() { return g_epochBase + static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
 
 uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -143,6 +143,7 @@ void linkTask(void*) {
         case ble::Action::Write: g_central.write(a.data); break;
         case ble::Action::SaveBound:
           g_settings.bound = true;
+          g_settings.lastUnix = unixNow();
           if (g_haveFound) {
             g_settings.hasAddr = true;
             memcpy(g_settings.addr, g_foundAddr, 6);
@@ -159,6 +160,15 @@ void linkTask(void*) {
       }
     }
     publishSnapshot(fsm);
+    if (ev->kind == ble::Event::Tick && fsm.state() == ble::LinkState::Live) {
+      static uint32_t lastSavedUnix = 0;
+      const uint32_t now = unixNow();
+      if (now - lastSavedUnix >= 300) {  // every 5 minutes while live
+        lastSavedUnix = now;
+        g_settings.lastUnix = now;
+        store::saveSettings(g_settings);
+      }
+    }
     if (ev->kind == ble::Event::Packet && fsm.telemetry()) {
       const auto& t = *fsm.telemetry();
       bool changed = !loggedOnce || t.soc != lastLogged.soc || t.inputW() != lastLogged.inputW() ||
@@ -176,12 +186,15 @@ void linkTask(void*) {
 }  // namespace
 
 extern "C" void app_main() {
-  ESP_LOGI(TAG, "solix-gauge boot, build %s %s (epoch %lu)", __DATE__, __TIME__,
-           static_cast<unsigned long>(unixNow()));
+  ESP_LOGI(TAG, "solix-gauge boot, build %s %s", __DATE__, __TIME__);
   esp_log_level_set("central", ESP_LOG_DEBUG);
 
   g_snapMutex = xSemaphoreCreateMutex();
   g_settings = store::loadSettings();
+  g_epochBase = store::chooseStartEpoch(buildEpoch(), g_settings.lastUnix);
+  ESP_LOGI(TAG, "protocol clock: build epoch %lu, saved high-water %lu, using %lu",
+           static_cast<unsigned long>(buildEpoch()), static_cast<unsigned long>(g_settings.lastUnix),
+           static_cast<unsigned long>(unixNow()));
   ESP_LOGI(TAG, "client uuid %s, bound=%d, addr=%s", g_settings.clientUuid, g_settings.bound,
            g_settings.hasAddr ? solix::toHex(g_settings.addr, 6).c_str() : "none");
 

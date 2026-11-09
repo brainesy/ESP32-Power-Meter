@@ -12,7 +12,10 @@ std::optional<Bytes> Reassembler::push(uint16_t cmd, const Bytes& payload) {
   if (total <= 1) return body;
 
   Pending& p = pending_[cmd];
-  const bool newSequence = (index == 1 && p.parts.count(1)) || p.total != total;
+  // Notifications on one ATT bearer arrive in order, so an index-1 fragment,
+  // a changed total, or a repeated index always means a new sequence began
+  // (and any earlier partial sequence was lost).
+  const bool newSequence = index == 1 || p.total != total || p.parts.count(index);
   if (newSequence) {
     p.parts.clear();
     p.total = total;

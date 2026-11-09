@@ -77,6 +77,7 @@ class LinkFsm {
   uint32_t lastSubscribeMs_ = 0;
   uint32_t lastTelemetryMs_ = 0;
   int gcmFailures_ = 0;
+  bool subscribeRetried_ = false;
   bool acTarget_ = false;
   uint32_t acSentMs_ = 0;
   uint32_t acNoResponseMs_ = 0;

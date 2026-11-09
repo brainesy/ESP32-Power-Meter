@@ -1,6 +1,7 @@
 #include "ble/link_fsm.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 #include "config.hpp"
 #include "solix/commands.hpp"
@@ -82,7 +83,7 @@ std::vector<Action> LinkFsm::handle(const Event& e) {
       break;
 
     case Event::ScanFound:
-      if (isScanState()) {
+      if (isScanState() || state_ == LinkState::BoundElsewhere) {
         out.push_back({Action::StopScan});
         out.push_back({Action::Connect});
         enter(LinkState::Connecting, now, out);
@@ -103,7 +104,7 @@ std::vector<Action> LinkFsm::handle(const Event& e) {
     case Event::Disconnected:
       if (state_ == LinkState::Live) {
         startScanning(LinkState::Lost, now, out);
-      } else if (!isScanState() && state_ != LinkState::Boot) {
+      } else if (!isScanState() && state_ != LinkState::Boot && state_ != LinkState::BoundElsewhere) {
         startScanning(LinkState::Scanning, now, out);
       }
       break;
@@ -122,8 +123,9 @@ std::vector<Action> LinkFsm::handle(const Event& e) {
     case Event::UserAcToggle:
       if (state_ == LinkState::Live && telemetry_ && telemetry_->acOutputOn && ac_ == AcCmdState::Idle) {
         acTarget_ = !*telemetry_->acOutputOn;
-        out.push_back({Action::Write, session_->buildSessionPacket(CMD_AC_OUTPUT, acOutputPayload(acTarget_, unixNow_()))});
-        out.push_back({Action::Log, {}, std::string("ac command sent: ") + (acTarget_ ? "ON" : "OFF")});
+        const Bytes plain = acOutputPayload(acTarget_, unixNow_());
+        out.push_back({Action::Log, {}, std::string("tx 4101 (AC ") + (acTarget_ ? "ON" : "OFF") + "): " + toHex(plain)});
+        out.push_back({Action::Write, session_->buildSessionPacket(CMD_AC_OUTPUT, plain)});
         ac_ = AcCmdState::Sending;
         acSentMs_ = now;
       }
@@ -171,7 +173,26 @@ void LinkFsm::onTick(uint32_t now, std::vector<Action>& out) {
       break;
 
     case LinkState::Subscribing:
-      if (now - stateEnteredMs_ >= BOUND_ELSEWHERE_MS) enter(LinkState::BoundElsewhere, now, out);
+      if (now - stateEnteredMs_ >= BOUND_ELSEWHERE_MS) {
+        // The phone app holds the binding. Release the link so the phone can
+        // use it, and re-check quietly on a slow cadence.
+        out.push_back({Action::Log, {}, "no telemetry after subscribe: bound elsewhere"});
+        out.push_back({Action::Disconnect});
+        session_.reset();
+        enter(LinkState::BoundElsewhere, now, out);
+      } else if (!subscribeRetried_ && now - lastSubscribeMs_ >= SUBSCRIBE_RETRY_MS) {
+        subscribeRetried_ = true;
+        sendSubscribe(now, out);
+      }
+      break;
+
+    case LinkState::BoundElsewhere:
+      if (now - stateEnteredMs_ >= BOUND_ELSEWHERE_RECHECK_MS) {
+        stateEnteredMs_ = now;
+        lastScanStartMs_ = now;
+        scanBackoffMs_ = SCAN_BACKOFF_MAX_MS;
+        out.push_back({Action::StartScan});
+      }
       break;
 
     case LinkState::Live:
@@ -203,13 +224,29 @@ void LinkFsm::onPacket(const Bytes& raw, uint32_t now, std::vector<Action>& out)
     lastNegoMs_ = now;
     for (auto& reply : session_->onNegotiationPacket(pkt->cmd, pkt->payload)) out.push_back({Action::Write, reply});
     if (state_ == LinkState::Negotiating && session_->authed()) {
+      out.push_back({Action::Log, {}, "negotiated; device serial " + session_->deviceSerial()});
       enter(session_->bindMode() ? LinkState::BindPrompt : LinkState::Subscribing, now, out);
+      subscribeRetried_ = false;
       sendSubscribe(now, out);
     }
     return;
   }
 
-  if ((pkt->pattern == PATTERN_SESSION_RX_A || pkt->pattern == PATTERN_SESSION_RX_B) && isTelemetryCmd(pkt->cmd)) {
+  const bool sessionPattern = pkt->pattern == PATTERN_SESSION_RX_A || pkt->pattern == PATTERN_SESSION_RX_B;
+  if (sessionPattern && !isTelemetryCmd(pkt->cmd)) {
+    // Command responses (e.g. to the AC toggle). Decrypt and log so the owner
+    // can diagnose the unverified AC command from the serial log.
+    Bytes plain;
+    char cmdHex[5];
+    snprintf(cmdHex, sizeof(cmdHex), "%04x", pkt->cmd);
+    if (session_->hasSharedSecret() && session_->openSession(pkt->payload, plain)) {
+      out.push_back({Action::Log, {}, std::string("rx ") + cmdHex + ": " + toHex(plain)});
+    } else {
+      out.push_back({Action::Log, {}, std::string("rx ") + cmdHex + ": (undecryptable) " + toHex(pkt->payload)});
+    }
+    return;
+  }
+  if (sessionPattern) {
     if (!isSessionState()) return;
     auto body = reassembler_.push(pkt->cmd, pkt->payload);
     if (!body) return;

@@ -42,6 +42,25 @@ void setText(lv_obj_t* lbl, int slot, const std::string& text) {
   lv_label_set_text(lbl, text.c_str());
 }
 
+// LVGL style setters invalidate the object even when the value is unchanged,
+// so every per-frame style write goes through a cached setter.
+template <typename T>
+bool changed(T& slot, T value) {
+  if (slot == value) return false;
+  slot = value;
+  return true;
+}
+uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
+int g_valueOpa = -1, g_barValue = -1, g_lastSoc = -1;
+bool g_bindHidden = true, g_confirmHidden = true;
+
+void setBg(lv_obj_t* o, uint32_t& slot, uint32_t color) {
+  if (changed(slot, color)) lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+}
+void setHidden(lv_obj_t* o, bool& slot, bool hidden) {
+  if (changed(slot, hidden)) lv_obj_set_hidden(o, hidden);
+}
+
 lv_color_t ringLv(RingColor c) {
   switch (c) {
     case RingColor::Green: return lv_color_hex(C_GREEN);
@@ -263,19 +282,16 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
 
   // Ring
   const int soc = s.t && s.t->soc ? *s.t->soc : 0;
-  static int lastSoc = -1;
-  if (soc != lastSoc) {
-    lv_arc_set_value(g_arc, soc);
-    lastSoc = soc;
-  }
-  lv_obj_set_style_arc_color(g_arc, ringLv(ringColor(s.t ? s.t->soc : std::nullopt, live)), LV_PART_INDICATOR);
+  if (changed(g_lastSoc, soc)) lv_arc_set_value(g_arc, soc);
+  const RingColor rc = ringColor(s.t ? s.t->soc : std::nullopt, live);
+  if (changed(g_arcColor, static_cast<uint32_t>(rc))) lv_obj_set_style_arc_color(g_arc, ringLv(rc), LV_PART_INDICATOR);
 
   // Bluetooth dot
   uint32_t dot = C_GREY;
   if (live) dot = C_BLUE;
   else if (s.link == LinkState::BoundElsewhere) dot = C_AMBER;
   else if (s.link == LinkState::BindPrompt) dot = (nowMs / 500) % 2 ? C_BLUE : C_BG;
-  lv_obj_set_style_bg_color(g_dot, lv_color_hex(dot), 0);
+  setBg(g_dot, g_dotColor, dot);
 
   // Numbers
   setText(g_lblSoc, 0, s.t && s.t->soc ? std::to_string(*s.t->soc) : "--");
@@ -285,29 +301,24 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   setText(g_lblTime, 1, line);
   setText(g_lblInVal, 2, formatWatts(s.t ? s.t->inputW() : std::nullopt));
   setText(g_lblOutVal, 3, formatWatts(s.t ? s.t->outputW() : std::nullopt));
-  const lv_opa_t opa = live ? LV_OPA_COVER : LV_OPA_40;
-  for (lv_obj_t* o : {g_lblSoc, g_lblPct, g_lblInVal, g_lblOutVal}) lv_obj_set_style_text_opa(o, opa, 0);
+  const int opa = live ? LV_OPA_COVER : LV_OPA_40;
+  if (changed(g_valueOpa, opa))
+    for (lv_obj_t* o : {g_lblSoc, g_lblPct, g_lblInVal, g_lblOutVal}) lv_obj_set_style_text_opa(o, static_cast<lv_opa_t>(opa), 0);
 
   // AC pill
   const std::optional<bool> acOn = s.t ? s.t->acOutputOn : std::nullopt;
   setText(g_pillLbl, 4, std::string(LV_SYMBOL_POWER " ") + acPillText(acOn, s.acCmd));
-  lv_obj_set_style_bg_color(g_pill, lv_color_hex(acOn && *acOn && live ? C_GREEN_DARK : C_PANEL), 0);
-  lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(acOn && *acOn && live ? C_GREEN : C_MUTED), 0);
-  lv_bar_set_value(g_pillBar, gesture.state() == AcUi::Holding ? gesture.holdPercent() : 0, LV_ANIM_OFF);
+  const bool acLit = acOn && *acOn && live;
+  setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PANEL);
+  if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
+  const int bar = gesture.state() == AcUi::Holding ? gesture.holdPercent() : 0;
+  if (changed(g_barValue, bar)) lv_bar_set_value(g_pillBar, bar, LV_ANIM_OFF);
 
   // Overlays
-  if (s.link == LinkState::BindPrompt) {
-    lv_obj_set_hidden(g_bindOverlay, false);
-    lv_obj_set_style_bg_color(g_bindDot, lv_color_hex(dot), 0);
-  } else {
-    lv_obj_set_hidden(g_bindOverlay, true);
-  }
-  if (gesture.state() == AcUi::Confirm) {
-    setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");
-    lv_obj_set_hidden(g_confirm, false);
-  } else {
-    lv_obj_set_hidden(g_confirm, true);
-  }
+  setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
+  if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, dot);
+  if (gesture.state() == AcUi::Confirm) setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");
+  setHidden(g_confirm, g_confirmHidden, gesture.state() != AcUi::Confirm);
   (void)connected;
 }
 

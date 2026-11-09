@@ -27,12 +27,22 @@ static void test_two_fragments_in_order() {
   TEST_ASSERT_EQUAL_STRING("aaaabbbb", toHex(*out).c_str());
 }
 
-static void test_two_fragments_out_of_order() {
+static void test_lost_first_fragment_recovers_on_next_sequence() {
+  // Stream A1 A2 B1 B2 with A1 lost: A2 must not be glued onto B1.
   Reassembler r;
-  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("22bbbb")).has_value());
-  auto out = r.push(0xc421, fromHex("12aaaa"));
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("22aaaa")).has_value());  // A2 (A1 lost)
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("12bbbb")).has_value());  // B1 restarts
+  auto out = r.push(0xc421, fromHex("22cccc"));                        // B2
   TEST_ASSERT_TRUE(out.has_value());
-  TEST_ASSERT_EQUAL_STRING("aaaabbbb", toHex(*out).c_str());
+  TEST_ASSERT_EQUAL_STRING("bbbbcccc", toHex(*out).c_str());
+}
+
+static void test_duplicate_index_restarts() {
+  Reassembler r;
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("13aaaa")).has_value());
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("23bbbb")).has_value());
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("23cccc")).has_value());  // index 2 again: stale sequence
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("33dddd")).has_value());  // only 2 and 3 held now
 }
 
 static void test_restart_on_index_one() {
@@ -47,10 +57,11 @@ static void test_restart_on_index_one() {
 static void test_total_change_restarts() {
   Reassembler r;
   TEST_ASSERT_FALSE(r.push(0xc421, fromHex("13aaaa")).has_value());
-  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("22bbbb")).has_value());  // total now 2, index 2 only
-  auto out = r.push(0xc421, fromHex("12cccc"));
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("22bbbb")).has_value());  // total changed: old sequence dropped
+  TEST_ASSERT_FALSE(r.push(0xc421, fromHex("12cccc")).has_value());  // index 1: new sequence
+  auto out = r.push(0xc421, fromHex("22dddd"));
   TEST_ASSERT_TRUE(out.has_value());
-  TEST_ASSERT_EQUAL_STRING("ccccbbbb", toHex(*out).c_str());
+  TEST_ASSERT_EQUAL_STRING("ccccdddd", toHex(*out).c_str());
 }
 
 static void test_separate_cmds_do_not_mix() {
@@ -79,7 +90,8 @@ void run_fragment_tests() {
   RUN_TEST(test_single_passthrough);
   RUN_TEST(test_zero_total_passthrough);
   RUN_TEST(test_two_fragments_in_order);
-  RUN_TEST(test_two_fragments_out_of_order);
+  RUN_TEST(test_lost_first_fragment_recovers_on_next_sequence);
+  RUN_TEST(test_duplicate_index_restarts);
   RUN_TEST(test_restart_on_index_one);
   RUN_TEST(test_total_change_restarts);
   RUN_TEST(test_separate_cmds_do_not_mix);

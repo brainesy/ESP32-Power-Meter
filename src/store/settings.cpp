@@ -59,6 +59,7 @@ Settings loadSettings() {
   uint8_t bound = 0;
   nvs_get_u8(h, "bound", &bound);
   s.bound = bound != 0;
+  nvs_get_u32(h, "lastunix", &s.lastUnix);
   nvs_close(h);
   return s;
 }
@@ -73,6 +74,7 @@ void saveSettings(const Settings& s) {
   }
   nvs_set_str(h, "uuid", s.clientUuid);
   nvs_set_u8(h, "bound", s.bound ? 1 : 0);
+  nvs_set_u32(h, "lastunix", s.lastUnix);
   nvs_commit(h);
   nvs_close(h);
 }

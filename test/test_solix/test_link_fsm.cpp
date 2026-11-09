@@ -164,7 +164,54 @@ static void test_no_telemetry_5s_after_subscribe_is_bound_elsewhere() {
   TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Subscribing);
   h.tick(200);
   TEST_ASSERT_TRUE(h.fsm.state() == LinkState::BoundElsewhere);
-  TEST_ASSERT_EQUAL(0, h.count(Action::Disconnect));
+  TEST_ASSERT_EQUAL(1, h.count(Action::Disconnect));  // release the link so the phone can use it
+}
+
+static void test_subscribe_resent_once_before_bound_elsewhere() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.tick(timing::SUBSCRIBE_RETRY_MS - 100);
+  TEST_ASSERT_EQUAL(0, h.count(Action::Write));
+  h.tick(200);
+  TEST_ASSERT_EQUAL_HEX16(0x4100, h.lastWriteCmd());
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Subscribing);
+}
+
+static void test_bound_elsewhere_rechecks_after_interval() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.tick(timing::BOUND_ELSEWHERE_MS + 100);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::BoundElsewhere);
+  h.tick(timing::BOUND_ELSEWHERE_RECHECK_MS - 200);
+  TEST_ASSERT_EQUAL(0, h.count(Action::StartScan));
+  h.tick(200);
+  TEST_ASSERT_EQUAL(1, h.count(Action::StartScan));
+  h.ev(Event::ScanFound);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Connecting);
+  h.ev(Event::Connected);
+  TEST_ASSERT_FALSE(h.fsm.bindModeNext());  // a recheck is a normal connect, not a bind
+}
+
+static void test_non_telemetry_session_packet_is_logged_decrypted() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.ev(Event::Packet, telemetryPacket(true));
+  Bytes payload = tagged(fromHex("00a10100"));  // e.g. an ack to 0x4101
+  h.ev(Event::Packet, buildPacket(PATTERN_SESSION_RX_A, 0xc101, payload));
+  const Action* log = h.find(Action::Log);
+  TEST_ASSERT_NOT_NULL(log);
+  TEST_ASSERT_EQUAL_STRING("rx c101: 00a10100", log->text.c_str());
+}
+
+static void test_ac_toggle_logs_plaintext() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.ev(Event::Packet, telemetryPacket(true));
+  h.ev(Event::UserAcToggle);
+  bool found = false;
+  for (auto& a : h.last)
+    if (a.kind == Action::Log && a.text == std::string("tx 4101 (AC OFF): ") + vec::V7_AC_OFF_PLAIN) found = true;
+  TEST_ASSERT_TRUE_MESSAGE(found, "expected AC plaintext log line");
 }
 
 static void test_repair_tap_from_bound_elsewhere_reconnects_in_bind_mode() {
@@ -318,6 +365,10 @@ void run_link_fsm_tests() {
   RUN_TEST(test_bind_failed_tap_retries_in_bind_mode);
   RUN_TEST(test_saved_bind_subscribes_then_live);
   RUN_TEST(test_no_telemetry_5s_after_subscribe_is_bound_elsewhere);
+  RUN_TEST(test_subscribe_resent_once_before_bound_elsewhere);
+  RUN_TEST(test_bound_elsewhere_rechecks_after_interval);
+  RUN_TEST(test_non_telemetry_session_packet_is_logged_decrypted);
+  RUN_TEST(test_ac_toggle_logs_plaintext);
   RUN_TEST(test_repair_tap_from_bound_elsewhere_reconnects_in_bind_mode);
   RUN_TEST(test_live_loss_after_10s);
   RUN_TEST(test_live_disconnect_goes_lost_and_found_reconnects);

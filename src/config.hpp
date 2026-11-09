@@ -22,6 +22,8 @@ namespace timing {
 constexpr uint32_t BIND_WINDOW_MS = 60'000;
 constexpr uint32_t BIND_RESUBSCRIBE_MS = 1'000;
 constexpr uint32_t BOUND_ELSEWHERE_MS = 5'000;
+constexpr uint32_t SUBSCRIBE_RETRY_MS = 2'500;
+constexpr uint32_t BOUND_ELSEWHERE_RECHECK_MS = 120'000;
 constexpr uint32_t TELEMETRY_LOSS_MS = 10'000;
 constexpr uint32_t OFF_AFTER_SCANNING_MS = 120'000;
 constexpr uint32_t SCAN_BACKOFF_MIN_MS = 1'000;
