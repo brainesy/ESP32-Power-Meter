@@ -12,8 +12,10 @@ void run_fragment_tests();
 void run_crypto_fake_tests();
 void run_session_tests();
 void run_command_tests();
+void run_link_fsm_tests();
 void run_session_tests();
 void run_command_tests();
+void run_link_fsm_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -25,7 +27,9 @@ int main(int, char**) {
   run_crypto_fake_tests();
   run_session_tests();
   run_command_tests();
+  run_link_fsm_tests();
   run_session_tests();
   run_command_tests();
+  run_link_fsm_tests();
   return UNITY_END();
 }
