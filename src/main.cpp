@@ -17,6 +17,11 @@
 #include "solix/bytes.hpp"
 #include "solix/crypto_mbedtls.hpp"
 #include "store/settings.hpp"
+#include "ui/ac_gesture.hpp"
+#include "ui/model.hpp"
+#include "ui/screen.hpp"
+
+#include "freertos/semphr.h"
 
 static const char* TAG = "main";
 
@@ -54,6 +59,25 @@ store::Settings g_settings;
 uint8_t g_foundAddr[6];
 uint8_t g_foundType = 0;
 bool g_haveFound = false;
+
+SemaphoreHandle_t g_snapMutex;
+ui::Snapshot g_snapshot;
+ui::AcGesture g_gesture;
+
+void publishSnapshot(const ble::LinkFsm& fsm) {
+  xSemaphoreTake(g_snapMutex, portMAX_DELAY);
+  g_snapshot.link = fsm.state();
+  g_snapshot.acCmd = fsm.acState();
+  g_snapshot.t = fsm.telemetry();
+  xSemaphoreGive(g_snapMutex);
+}
+
+void uiRenderTimer(lv_timer_t*) {
+  xSemaphoreTake(g_snapMutex, portMAX_DELAY);
+  ui::Snapshot snap = g_snapshot;
+  xSemaphoreGive(g_snapMutex);
+  ui::screenRender(snap, g_gesture, lv_tick_get());
+}
 
 void post(ble::Event::Kind kind, solix::Bytes data = {}) {
   auto* e = new ble::Event;
@@ -116,6 +140,7 @@ void linkTask(void*) {
         case ble::Action::Log: ESP_LOGI(TAG, "%s", a.text.c_str()); break;
       }
     }
+    publishSnapshot(fsm);
     if (ev->kind == ble::Event::Packet && fsm.telemetry()) {
       const auto& t = *fsm.telemetry();
       bool changed = !loggedOnce || t.soc != lastLogged.soc || t.inputW() != lastLogged.inputW() ||
@@ -144,14 +169,13 @@ extern "C" void app_main() {
   board::boardInit();
   board::displayInit();
   board::touchInit();
+  g_snapMutex = xSemaphoreCreateMutex();
   {
-    lv_obj_t* scr = lv_screen_active();
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0b0f14), 0);
-    lv_obj_t* label = lv_label_create(scr);
-    lv_label_set_text(label, "solix-gauge");
-    lv_obj_set_style_text_color(label, lv_color_hex(0xe8eef5), 0);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
-    lv_obj_center(label);
+    ui::ScreenCallbacks scb;
+    scb.onTapRepair = [] { post(ble::Event::UserTapRepair); };
+    scb.onAcToggle = [] { post(ble::Event::UserAcToggle); };
+    ui::screenCreate(g_gesture, std::move(scb));
+    lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
   }
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
   esp_log_level_set("touch", ESP_LOG_DEBUG);
