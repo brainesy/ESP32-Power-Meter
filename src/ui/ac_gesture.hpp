@@ -3,28 +3,27 @@
 
 namespace ui {
 
-enum class AcUi { Idle, Holding, Confirm, Sending };
+enum class AcUi { Idle, Pressed, Confirm, Sending };
 
-// Long-press-then-confirm gesture for the AC pill (spec: AC output control).
+// Tap-then-confirm gesture for the AC pill: a tap opens the confirm overlay,
+// and only "Yes" there sends the command.
 // Pure; all time arrives as milliseconds.
 class AcGesture {
  public:
   void press(uint32_t nowMs, bool screenWasDimmed);  // a press that only wakes the screen is ignored
-  void release(uint32_t nowMs);
+  void release(uint32_t nowMs);  // finger lifted on the pill: opens the confirm overlay
+  void pressLost();              // finger slid off the pill: no tap
   void tick(uint32_t nowMs);
   void confirmYes();
   void confirmCancel();
   void commandFinished();  // link reports AcCmdState::Idle again
 
   AcUi state() const { return state_; }
-  uint8_t holdPercent() const { return holdPercent_; }
   bool consumeToggleRequest();
 
  private:
   AcUi state_ = AcUi::Idle;
-  uint32_t pressMs_ = 0;
   uint32_t confirmMs_ = 0;
-  uint8_t holdPercent_ = 0;
   bool toggleRequested_ = false;
 };
 

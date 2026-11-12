@@ -250,6 +250,16 @@ static void test_live_loss_after_10s() {
   TEST_ASSERT_TRUE(h.fsm.telemetry().has_value());  // stale values kept for dimmed display
 }
 
+static void test_live_polls_status_while_quiet() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.ev(Event::Packet, telemetryPacket(true));
+  const int before = h.count(Action::Write);
+  h.tick(timing::LIVE_POLL_MS + 100);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Live);
+  TEST_ASSERT_TRUE(h.count(Action::Write) > before);  // status request re-sent
+}
+
 static void test_live_disconnect_goes_lost_and_found_reconnects() {
   Harness h(true);
   h.connectAndNegotiate();
@@ -371,6 +381,7 @@ void run_link_fsm_tests() {
   RUN_TEST(test_ac_toggle_logs_plaintext);
   RUN_TEST(test_repair_tap_from_bound_elsewhere_reconnects_in_bind_mode);
   RUN_TEST(test_live_loss_after_10s);
+  RUN_TEST(test_live_polls_status_while_quiet);
   RUN_TEST(test_live_disconnect_goes_lost_and_found_reconnects);
   RUN_TEST(test_scan_backoff_doubles_to_30s);
   RUN_TEST(test_off_after_120s_scanning);

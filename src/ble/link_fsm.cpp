@@ -201,6 +201,7 @@ void LinkFsm::onTick(uint32_t now, std::vector<Action>& out) {
         dropLink(LinkState::Lost, now, out);
         break;
       }
+      if (now - lastSubscribeMs_ >= LIVE_POLL_MS) sendSubscribe(now, out);
       if (ac_ == AcCmdState::Sending && now - acSentMs_ >= AC_RESPONSE_WAIT_MS) {
         ac_ = AcCmdState::NoResponse;
         acNoResponseMs_ = now;
@@ -235,7 +236,7 @@ void LinkFsm::onPacket(const Bytes& raw, uint32_t now, std::vector<Action>& out)
   const bool sessionPattern = pkt->pattern == PATTERN_SESSION_RX_A || pkt->pattern == PATTERN_SESSION_RX_B;
   if (sessionPattern && !isTelemetryCmd(pkt->cmd)) {
     // Command responses (e.g. to the AC toggle). Decrypt and log so the owner
-    // can diagnose the unverified AC command from the serial log.
+    // can follow the AC command from the serial log.
     Bytes plain;
     char cmdHex[5];
     snprintf(cmdHex, sizeof(cmdHex), "%04x", pkt->cmd);

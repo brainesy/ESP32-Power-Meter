@@ -10,13 +10,10 @@ using solix::ChargingStatus;
 
 std::string formatTimeRemaining(std::optional<uint16_t> tenths, ChargingStatus status) {
   if (!tenths || *tenths == 0) return "--";
-  const char* suffix = nullptr;
-  if (status == ChargingStatus::Discharging) suffix = "to empty";
-  else if (status == ChargingStatus::Charging) suffix = "to full";
-  else return "--";
+  if (status != ChargingStatus::Discharging && status != ChargingStatus::Charging) return "--";
   const unsigned minutes = *tenths * 6u;
   char buf[32];
-  snprintf(buf, sizeof(buf), "%uh %02um %s", minutes / 60u, minutes % 60u, suffix);
+  snprintf(buf, sizeof(buf), "%uh %02um", minutes / 60u, minutes % 60u);
   return buf;
 }
 

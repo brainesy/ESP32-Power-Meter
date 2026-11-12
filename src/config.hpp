@@ -24,13 +24,16 @@ constexpr uint32_t BIND_RESUBSCRIBE_MS = 1'000;
 constexpr uint32_t BOUND_ELSEWHERE_MS = 5'000;
 constexpr uint32_t SUBSCRIBE_RETRY_MS = 2'500;
 constexpr uint32_t BOUND_ELSEWHERE_RECHECK_MS = 120'000;
-constexpr uint32_t TELEMETRY_LOSS_MS = 10'000;
+// The S2000 only pushes telemetry when a value changes, so silence is normal.
+// While live, re-send the status request on a slow cadence (each one returns a
+// full snapshot) and only declare the link lost after several go unanswered.
+constexpr uint32_t LIVE_POLL_MS = 5'000;
+constexpr uint32_t TELEMETRY_LOSS_MS = 30'000;
 constexpr uint32_t OFF_AFTER_SCANNING_MS = 120'000;
 constexpr uint32_t SCAN_BACKOFF_MIN_MS = 1'000;
 constexpr uint32_t SCAN_BACKOFF_MAX_MS = 30'000;
 constexpr uint32_t NEGO_STAGE_TIMEOUT_MS = 15'000;
 constexpr uint32_t NEGO_TOTAL_TIMEOUT_MS = 90'000;
-constexpr uint32_t AC_LONG_PRESS_MS = 1'000;
 constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 8'000;
 constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
@@ -42,6 +45,6 @@ constexpr uint32_t LINK_TICK_MS = 250;
 constexpr int GCM_FAILURES_BEFORE_RECONNECT = 3;
 }  // namespace timing
 
-// The AC on/off command is inherited from the C1000 Gen 2 and has not been
-// verified on an S2000. Set to 1 once the owner confirms it works.
-#define AC_COMMAND_VERIFIED 0
+
+// Diagnostics: log every BLE advertisement heard while scanning.
+#define LOG_ALL_ADVERTS 0

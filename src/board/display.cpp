@@ -69,6 +69,9 @@ void displayInit() {
   ESP_ERROR_CHECK(esp_lcd_panel_reset(g_panel));
   ESP_ERROR_CHECK(esp_lcd_panel_init(g_panel));
   ESP_ERROR_CHECK(esp_lcd_panel_invert_color(g_panel, true));
+  // This board's panel is mounted mirrored left-to-right relative to the
+  // controller's default scan direction.
+  ESP_ERROR_CHECK(esp_lcd_panel_mirror(g_panel, true, false));
   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(g_panel, true));
 
   lv_init();

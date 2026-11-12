@@ -10,7 +10,8 @@ namespace ui {
 
 enum class RingColor { Green, Amber, Red, Grey };
 
-// "4h 10m to empty" / "1h 05m to full" / "—" (idle, absent or zero)
+// "4h 10m" while discharging (time to empty) or charging (time to full);
+// "--" when idle, absent or zero. The screen colours it to tell the two apart.
 std::string formatTimeRemaining(std::optional<uint16_t> tenths, solix::ChargingStatus status);
 // "318 W" / "— W"
 std::string formatWatts(std::optional<uint16_t> watts);

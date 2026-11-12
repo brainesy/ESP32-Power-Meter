@@ -3,8 +3,8 @@
 A round desk gauge for an Anker Solix S2000 power station, running on a JCZN
 ESP32-2424S012 board (ESP32-C3 with a 1.28" 240×240 round touch display). It
 talks to the S2000 directly over Bluetooth Low Energy and shows battery %,
-time remaining, input and output watts and the AC output state. A guarded
-long-press toggles AC output.
+time remaining, input and output watts and the AC output state. A
+tap on the AC pill, confirmed on screen, toggles AC output.
 
 No Wi-Fi, no cloud, no Anker account.
 
@@ -38,12 +38,14 @@ Host unit tests (protocol, state machines, formatting):
 pio test -e native
 ```
 
-Last measured build: RAM 69156 B static, Flash 1158104 B.
+Last measured build: RAM 72268 B static, Flash 1221662 B.
 
 ## First run and pairing
 
-1. Close the Anker app on your phone (it holds the S2000's single Bluetooth
-   binding).
+1. Switch Bluetooth fully off on every phone or tablet that has the Anker app
+   (Airplane Mode is safest; closing the app is not enough). While a phone
+   holds the connection the S2000 stops advertising and drops the gauge
+   within seconds.
 2. Power the gauge. It scans, connects, negotiates the encrypted session and
    shows **"Press the power button on your S2000"**.
 3. Press the S2000's power button once. The gauge saves the binding and the
@@ -61,25 +63,20 @@ binding back.
 | Outer ring | Battery %. Green ≥ 20 %, amber 10–19 %, red < 10 %, grey when not live |
 | Dot at top | Grey: searching. Blue: live. Amber: paired to phone. Blinking: waiting for the button press |
 | Big number | State of charge |
-| Line under it | Time to empty / to full, or a status: "Searching...", "S2000 off or out of range", "Didn't pair. Tap to retry." |
+| Line under it | Time remaining in large type (white: to empty, green: to full), or a status: "Searching...", "S2000 off or out of range", "Didn't pair. Tap to retry." |
 | IN / OUT | Total input watts (AC + solar) and total output watts |
-| AC pill | AC output state. Hold 1 s to get the confirm screen |
+| AC pill | AC output state. Tap it to get the confirm screen |
 
 Values dim when the link is down; the last known numbers stay on screen.
 
-## AC output control (unverified)
+## AC output control
 
-The AC on/off command is inherited from the C1000 Gen 2 protocol and has
-**not been confirmed on an S2000**. The confirm screen says so. To test it:
+Tap the AC pill, then tap **Yes** on the confirm screen. The
+command is inherited from the C1000 Gen 2 protocol and has been confirmed to
+switch AC output on a real S2000.
 
-1. Plug nothing important into the AC outlets.
-2. Hold the AC pill for one second, tap **Yes**.
-3. Watch the serial log for `ac command sent`, then either
-   `ac command confirmed by telemetry` (it works) or `ac command: no response`.
-
-If it works, set `AC_COMMAND_VERIFIED` to `1` in `src/config.hpp` to remove
-the warning line. If it does nothing or does the wrong thing, leave it at `0`
-and report what happened; the gauge stays useful as a display.
+The serial log shows `ac command sent`, then `ac command confirmed by
+telemetry`, or `ac command: no response` if the S2000 did not act on it.
 
 ## Side button
 
@@ -103,7 +100,7 @@ nimble synced, own addr type 0
 state Scanning
 ```
 
-**M2 — Bluetooth, pairing and telemetry** (Anker app closed)
+**M2 — Bluetooth, pairing and telemetry** (phone Bluetooth off)
 
 ```
 found aa:bb:cc:dd:ee:ff type=0 rssi=-60 name='...'
@@ -121,7 +118,8 @@ soc=72% chg=1 in=0W out=318W ac=1 tleft=41(0.1h) temp=26C
 ```
 
 If `state Subscribing` is followed by `state BoundElsewhere`, the phone app
-still holds the binding: force-quit it and tap the status line on the screen.
+still holds the binding: switch its Bluetooth off and tap the status line on the
+screen.
 
 If negotiation stalls after the `0x4022` stage with no `0x4822` reply from
 the device, the likely cause is the timestamp the gauge sends (build time plus
@@ -135,8 +133,8 @@ mirrored or has inverted colours.
 
 **M4 — full gauge**
 
-Live numbers update once a second. Hold the AC pill, confirm, and report the
-`ac command ...` log lines as described above.
+Live numbers refresh when a value changes (the gauge also polls every 5 s).
+Tap the AC pill and confirm to switch AC output.
 
 ## Layout
 

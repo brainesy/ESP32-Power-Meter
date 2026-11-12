@@ -45,7 +45,11 @@ uint32_t buildEpoch() {
   int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + day - 1;
   int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
   long days = era * 146097L + doe - 719468L;
-  return static_cast<uint32_t>(days * 86400L + hh * 3600 + mm * 60 + ss);
+  // __DATE__/__TIME__ are local time on the build machine; convert to UTC.
+#ifndef BUILD_UTC_OFFSET_S
+#define BUILD_UTC_OFFSET_S 0
+#endif
+  return static_cast<uint32_t>(days * 86400L + hh * 3600 + mm * 60 + ss - (BUILD_UTC_OFFSET_S));
 }
 
 uint32_t g_epochBase = 0;  // set after settings load; see store::chooseStartEpoch
@@ -211,7 +215,6 @@ extern "C" void app_main() {
   }
   g_backlight.activity(nowMs());
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
-  esp_log_level_set("touch", ESP_LOG_DEBUG);
 
   g_events = xQueueCreate(16, sizeof(ble::Event*));
 

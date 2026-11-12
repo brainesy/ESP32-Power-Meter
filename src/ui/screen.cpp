@@ -25,7 +25,7 @@ bool g_haveLast = false;
 
 lv_obj_t *g_arc, *g_dot, *g_lblBattery, *g_lblSoc, *g_lblPct, *g_lblTime;
 lv_obj_t *g_lblInVal, *g_lblOutVal, *g_lblInHdr, *g_lblOutHdr;
-lv_obj_t *g_pill, *g_pillBar, *g_pillLbl;
+lv_obj_t *g_pill, *g_pillLbl;
 lv_obj_t *g_bindOverlay, *g_bindDot;
 lv_obj_t *g_confirm, *g_confirmQ, *g_btnYes, *g_btnCancel;
 
@@ -51,7 +51,8 @@ bool changed(T& slot, T value) {
   return true;
 }
 uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
-int g_valueOpa = -1, g_barValue = -1, g_lastSoc = -1;
+int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
+uint32_t g_timeColor = 0;
 bool g_bindHidden = true, g_confirmHidden = true;
 
 void setBg(lv_obj_t* o, uint32_t& slot, uint32_t color) {
@@ -84,8 +85,10 @@ void onPillEvent(lv_event_t* e) {
   const uint32_t now = lv_tick_get();
   if (code == LV_EVENT_PRESSED) {
     g_gesture->press(now, g_haveLast && g_last.backlightDimmed);
-  } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+  } else if (code == LV_EVENT_RELEASED) {
     g_gesture->release(now);
+  } else if (code == LV_EVENT_PRESS_LOST) {
+    g_gesture->pressLost();
   }
 }
 
@@ -148,12 +151,12 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_align(g_dot, LV_ALIGN_TOP_MID, 0, 22);
   lv_obj_set_clickable(g_dot, false);
 
-  g_lblBattery = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 38);
+  g_lblBattery = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 30);
   lv_label_set_text(g_lblBattery, "BATTERY");
 
-  g_lblSoc = makeLabel(scr, &lv_font_montserrat_48, C_TEXT, 56);
+  g_lblSoc = makeLabel(scr, &lv_font_montserrat_48, C_TEXT, 44);
   lv_label_set_text(g_lblSoc, "--");
-  lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, 56);
+  lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, 44);
   g_lblPct = lv_label_create(scr);
   lv_obj_set_style_text_font(g_lblPct, &lv_font_montserrat_20, 0);
   lv_obj_set_style_text_color(g_lblPct, lv_color_hex(C_TEXT), 0);
@@ -161,7 +164,7 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_align_to(g_lblPct, g_lblSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -8);
 
   // Time remaining / status line (tappable for re-pair)
-  g_lblTime = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 112);
+  g_lblTime = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 106);
   lv_obj_set_width(g_lblTime, 200);
   lv_obj_set_style_text_align(g_lblTime, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_pad_ver(g_lblTime, 6, 0);
@@ -169,21 +172,22 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_add_event_cb(g_lblTime, onStatusClicked, LV_EVENT_CLICKED, nullptr);
 
   // IN / OUT columns
-  g_lblInHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 140);
-  lv_obj_align(g_lblInHdr, LV_ALIGN_TOP_MID, -45, 140);
+  g_lblInHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 136);
+  lv_obj_align(g_lblInHdr, LV_ALIGN_TOP_MID, -45, 136);
   lv_label_set_text(g_lblInHdr, "IN");
-  g_lblOutHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 140);
-  lv_obj_align(g_lblOutHdr, LV_ALIGN_TOP_MID, 45, 140);
+  g_lblOutHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 136);
+  lv_obj_align(g_lblOutHdr, LV_ALIGN_TOP_MID, 45, 136);
   lv_label_set_text(g_lblOutHdr, "OUT");
-  g_lblInVal = makeLabel(scr, &lv_font_montserrat_20, C_GREEN, 156);
-  lv_obj_align(g_lblInVal, LV_ALIGN_TOP_MID, -45, 156);
-  g_lblOutVal = makeLabel(scr, &lv_font_montserrat_20, C_AMBER, 156);
-  lv_obj_align(g_lblOutVal, LV_ALIGN_TOP_MID, 45, 156);
+  g_lblInVal = makeLabel(scr, &lv_font_montserrat_20, C_GREEN, 150);
+  lv_obj_align(g_lblInVal, LV_ALIGN_TOP_MID, -45, 150);
+  g_lblOutVal = makeLabel(scr, &lv_font_montserrat_20, C_AMBER, 150);
+  lv_obj_align(g_lblOutVal, LV_ALIGN_TOP_MID, 45, 150);
 
-  // AC pill: a bar (fills while holding) with a label on top
+  // AC pill: tap to open the confirm overlay
   g_pill = lv_obj_create(scr);
-  lv_obj_set_size(g_pill, 110, 28);
-  lv_obj_align(g_pill, LV_ALIGN_TOP_MID, 0, 196);
+  // Sized and placed to sit wholly inside the battery ring (inner radius 102).
+  lv_obj_set_size(g_pill, 100, 28);
+  lv_obj_align(g_pill, LV_ALIGN_TOP_MID, 0, 178);
   lv_obj_set_style_radius(g_pill, 14, 0);
   lv_obj_set_style_border_width(g_pill, 0, 0);
   lv_obj_set_style_pad_all(g_pill, 0, 0);
@@ -191,16 +195,6 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_set_scrollable(g_pill, false);
   lv_obj_set_clickable(g_pill, true);
   lv_obj_add_event_cb(g_pill, onPillEvent, LV_EVENT_ALL, nullptr);
-  g_pillBar = lv_bar_create(g_pill);
-  lv_obj_set_size(g_pillBar, 110, 28);
-  lv_obj_center(g_pillBar);
-  lv_bar_set_range(g_pillBar, 0, 100);
-  lv_bar_set_value(g_pillBar, 0, LV_ANIM_OFF);
-  lv_obj_set_style_radius(g_pillBar, 14, LV_PART_MAIN);
-  lv_obj_set_style_radius(g_pillBar, 14, LV_PART_INDICATOR);
-  lv_obj_set_style_bg_opa(g_pillBar, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(g_pillBar, lv_color_hex(C_GREEN), LV_PART_INDICATOR);
-  lv_obj_set_clickable(g_pillBar, false);
   g_pillLbl = lv_label_create(g_pill);
   lv_obj_set_style_text_font(g_pillLbl, &lv_font_montserrat_12, 0);
   lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(C_TEXT), 0);
@@ -249,13 +243,6 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_set_style_border_color(g_btnYes, lv_color_hex(C_GREEN), 0);
   lv_obj_set_style_border_width(g_btnYes, 2, 0);
   g_btnCancel = makeButton(g_confirm, "Cancel", LV_ALIGN_CENTER, 50, C_PANEL, onCancel);
-#if !AC_COMMAND_VERIFIED
-  lv_obj_t* unverified = lv_label_create(g_confirm);
-  lv_obj_set_style_text_font(unverified, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(unverified, lv_color_hex(C_AMBER), 0);
-  lv_label_set_text(unverified, "AC command unverified on S2000");
-  lv_obj_align(unverified, LV_ALIGN_BOTTOM_MID, 0, -34);
-#endif
   lv_obj_set_hidden(g_confirm, true);
 }
 
@@ -297,7 +284,18 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   setText(g_lblSoc, 0, s.t && s.t->soc ? std::to_string(*s.t->soc) : "--");
   lv_obj_align_to(g_lblPct, g_lblSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -8);
   std::string line = statusLine(s.link);
-  if (line.empty() && s.t) line = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
+  const bool showTime = line.empty() && s.t;
+  if (showTime) line = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
+  // Time remaining is shown large; status messages are longer and stay small.
+  // Green = time to full (charging), white = time to empty.
+  uint32_t timeColor = C_MUTED;
+  if (showTime) timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_TEXT;
+  if (changed(g_timeBig, showTime ? 1 : 0)) {
+    lv_obj_set_style_text_font(g_lblTime, showTime ? &lv_font_montserrat_26 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_pad_ver(g_lblTime, showTime ? 2 : 6, 0);
+    lv_obj_align(g_lblTime, LV_ALIGN_TOP_MID, 0, showTime ? 99 : 106);
+  }
+  if (changed(g_timeColor, timeColor)) lv_obj_set_style_text_color(g_lblTime, lv_color_hex(timeColor), 0);
   setText(g_lblTime, 1, line);
   setText(g_lblInVal, 2, formatWatts(s.t ? s.t->inputW() : std::nullopt));
   setText(g_lblOutVal, 3, formatWatts(s.t ? s.t->outputW() : std::nullopt));
@@ -311,8 +309,6 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   const bool acLit = acOn && *acOn && live;
   setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PANEL);
   if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
-  const int bar = gesture.state() == AcUi::Holding ? gesture.holdPercent() : 0;
-  if (changed(g_barValue, bar)) lv_bar_set_value(g_pillBar, bar, LV_ANIM_OFF);
 
   // Overlays
   setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
