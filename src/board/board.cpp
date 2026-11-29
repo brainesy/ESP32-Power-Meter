@@ -19,6 +19,16 @@ constexpr ledc_timer_t BL_TIMER = LEDC_TIMER_0;
 constexpr int DRAW_BUF_LINES = 40;
 }  // namespace
 
+void backlightOffEarly() {
+  // Before the PWM is set up the pin floats, which can light the backlight
+  // over whatever happens to be in the panel's memory. Drive it low.
+  gpio_config_t bl = {};
+  bl.pin_bit_mask = 1ULL << pins::LCD_BACKLIGHT;
+  bl.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&bl);
+  gpio_set_level(static_cast<gpio_num_t>(pins::LCD_BACKLIGHT), 0);
+}
+
 void boardInit() {
   // LCD SPI bus (MOSI/SCLK only; GC9A01 is write-only here)
   spi_bus_config_t bus = {};
@@ -55,7 +65,7 @@ void boardInit() {
   c.timer_sel = BL_TIMER;
   c.duty = 0;
   ESP_ERROR_CHECK(ledc_channel_config(&c));
-  setBacklight(100);
+  setBacklight(0);  // stays dark until displayStart() has drawn the first frame
 
   // Side button
   gpio_config_t btn = {};

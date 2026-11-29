@@ -293,6 +293,7 @@ void linkTask(void*) {
 }  // namespace
 
 extern "C" void app_main() {
+  board::backlightOffEarly();
   ESP_LOGI(TAG, "solix-gauge boot, build %s %s", __DATE__, __TIME__);
   // NimBLE logs every GATT write at info level; at 115200 baud that keeps the
   // chip awake for milliseconds per line.
@@ -329,6 +330,7 @@ extern "C" void app_main() {
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
     if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
+  board::displayStart();
   g_sleep.activity(nowMs());
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
 

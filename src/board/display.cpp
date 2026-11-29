@@ -76,11 +76,12 @@ void displayInit() {
   ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &panel_cfg, &g_panel));
   ESP_ERROR_CHECK(esp_lcd_panel_reset(g_panel));
   ESP_ERROR_CHECK(esp_lcd_panel_init(g_panel));
+  // The panel stays switched off (and the backlight dark) until displayStart():
+  // its memory holds random data at power-up, which shows as coloured static.
   ESP_ERROR_CHECK(esp_lcd_panel_invert_color(g_panel, true));
   // This board's panel is mounted mirrored left-to-right relative to the
   // controller's default scan direction.
   ESP_ERROR_CHECK(esp_lcd_panel_mirror(g_panel, true, false));
-  ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(g_panel, true));
 
   lv_init();
   g_disp = lv_display_create(H_RES, V_RES);
@@ -103,6 +104,17 @@ void displayInit() {
   ESP_ERROR_CHECK(esp_timer_create(&targs, &g_tickTimer));
   ESP_ERROR_CHECK(esp_timer_start_periodic(g_tickTimer, 1000));
   ESP_LOGI(TAG, "display init done (2x%u byte buffers)", static_cast<unsigned>(BUF_BYTES));
+}
+
+void displayStart() {
+  lvglLock();
+  lv_refr_now(g_disp);  // draw the whole first frame into the panel's memory
+  lvglUnlock();
+  vTaskDelay(pdMS_TO_TICKS(50));  // let the last strip finish transferring
+  lvglLock();
+  esp_lcd_panel_disp_on_off(g_panel, true);
+  lvglUnlock();
+  setBacklight(100);
 }
 
 void displaySleep(bool asleep) {

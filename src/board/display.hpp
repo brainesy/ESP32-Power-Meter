@@ -13,6 +13,9 @@ lv_display_t* lvDisplay();
 void lvglLock();
 void lvglUnlock();
 
+// Draws the first frame, then switches the panel and the backlight on. Call
+// once after the UI has been created, so nothing is shown before it is ready.
+void displayStart();
 // Screen fully off (backlight, panel sleep, LVGL paused) or back on. Blocks for
 // about 120 ms when waking. Call from a task, not from an interrupt.
 void displaySleep(bool asleep);
