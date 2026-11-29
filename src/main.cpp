@@ -2,6 +2,7 @@
 #include <ctime>
 #include <memory>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -13,6 +14,7 @@
 #include "board/board.hpp"
 #include "board/button_logic.hpp"
 #include "board/display.hpp"
+#include "board/power.hpp"
 #include "board/touch.hpp"
 #include "ble/link_fsm.hpp"
 #include "config.hpp"
@@ -70,7 +72,16 @@ SemaphoreHandle_t g_snapMutex;
 ui::Snapshot g_snapshot;
 ui::AcGesture g_gesture;
 board::ButtonLogic g_button;
-board::BacklightPolicy g_backlight;
+board::SleepPolicy g_sleep;
+
+// ---- sleep / wake ------------------------------------------------------------
+// One task owns every transition so the screen, the tick rate and the link's
+// low-power mode always change together.
+TaskHandle_t g_powerTask = nullptr;
+esp_timer_handle_t g_tickTimer = nullptr;
+volatile bool g_asleep = false;
+volatile uint32_t g_wakeGraceUntilMs = 0;
+constexpr uint32_t NOTIFY_SLEEP = 1, NOTIFY_WAKE = 2;
 
 void publishSnapshot(const ble::LinkFsm& fsm) {
   xSemaphoreTake(g_snapMutex, portMAX_DELAY);
@@ -95,12 +106,88 @@ void post(ble::Event::Kind kind, solix::Bytes data = {}) {
   if (xQueueSend(g_events, &e, 0) != pdTRUE) delete e;
 }
 
+void postLowPower(bool on) {
+  auto* e = new ble::Event;
+  e->kind = ble::Event::LowPower;
+  e->flag = on;
+  e->nowMs = nowMs();
+  if (xQueueSend(g_events, &e, pdMS_TO_TICKS(100)) != pdTRUE) delete e;
+}
+
+void setIgnoreTouches(bool on) {
+  xSemaphoreTake(g_snapMutex, portMAX_DELAY);
+  g_snapshot.backlightDimmed = on;
+  xSemaphoreGive(g_snapMutex);
+}
+
+void uiRenderTimer(lv_timer_t*);
+
+// Called from the touch / button wake interrupt.
+void IRAM_ATTR onWakeIsr() {
+  BaseType_t woken = pdFALSE;
+  if (g_powerTask) xTaskNotifyFromISR(g_powerTask, NOTIFY_WAKE, eSetBits, &woken);
+  if (woken) portYIELD_FROM_ISR();
+}
+
+void powerTask(void*) {
+  store::SleepStats stats;  // this power-up only; the previous run's totals are logged at boot
+  uint32_t sleepStartMs = 0, sleepStartChipUs = 0;
+  for (;;) {
+    uint32_t bits = 0;
+    xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);
+    if ((bits & NOTIFY_WAKE) && g_asleep) {
+      board::allowLightSleep(false);
+      const uint32_t now = nowMs();
+      g_wakeGraceUntilMs = now + timing::WAKE_TOUCH_GRACE_MS;
+      g_sleep.activity(now);
+      g_asleep = false;
+      esp_timer_restart(g_tickTimer, timing::LINK_TICK_MS * 1000);
+      postLowPower(false);
+      board::displaySleep(false);
+      const int src = board::consumeWakeSource();
+      const uint32_t offMs = now - sleepStartMs;
+      const uint32_t chipMs = (board::chipSleptUs() - sleepStartChipUs) / 1000;
+      ESP_LOGI(TAG, "awake (%s): screen off %lu.%lu s, chip in light sleep %lu.%lu s",
+               src == 1 ? "touch interrupt" : src == 2 ? "button interrupt" : "input poll",
+               static_cast<unsigned long>(offMs / 1000), static_cast<unsigned long>(offMs % 1000 / 100),
+               static_cast<unsigned long>(chipMs / 1000), static_cast<unsigned long>(chipMs % 1000 / 100));
+      stats.screenOffS += offMs / 1000;
+      stats.chipSleptS += chipMs / 1000;
+      stats.wakes += 1;
+      store::saveSleepStats(stats);
+    } else if ((bits & NOTIFY_SLEEP) && !g_asleep) {
+      ESP_LOGI(TAG, "sleeping (no interaction for %lu s)", static_cast<unsigned long>(timing::SLEEP_AFTER_MS / 1000));
+      // Render one frame that knows the screen is off, so the touch that
+      // wakes it is not also taken as a tap on the AC pill.
+      setIgnoreTouches(true);
+      board::lvglLock();
+      uiRenderTimer(nullptr);
+      board::lvglUnlock();
+      board::displaySleep(true);
+      postLowPower(true);
+      esp_timer_restart(g_tickTimer, timing::SLEEP_POLL_INPUT_MS * 1000);
+      sleepStartMs = nowMs();
+      sleepStartChipUs = board::chipSleptUs();
+      g_asleep = true;
+      board::allowLightSleep(true);
+    }
+  }
+}
+
 void onTick(void*) {
-  post(ble::Event::Tick);
   const uint32_t now = nowMs();
+  if (g_asleep) {
+    // Poll the inputs directly as well as relying on their interrupts.
+    static uint32_t n = 0;
+    if (++n % timing::SLEEP_LINK_TICK_EVERY == 0) post(ble::Event::Tick);
+    if (board::consumeMissedWake() || board::buttonPressed() || board::touchPressedNow())
+      xTaskNotify(g_powerTask, NOTIFY_WAKE, eSetBits);
+    return;
+  }
+  post(ble::Event::Tick);
   switch (g_button.update(board::buttonPressed(), now)) {
     case board::ButtonLogic::Out::Wake:
-      g_backlight.activity(now);
+      g_sleep.activity(now);
       break;
     case board::ButtonLogic::Out::FactoryReset:
       ESP_LOGW(TAG, "factory reset: clearing pairing and rebooting");
@@ -110,14 +197,22 @@ void onTick(void*) {
     default:
       break;
   }
-  board::setBacklight(g_backlight.percent(now));
+  // Right after a wake, keep ignoring touches briefly (the waking tap).
+  if (static_cast<int32_t>(now - g_wakeGraceUntilMs) >= 0) setIgnoreTouches(false);
+
+  // Stay awake while the screen is asking for something.
   xSemaphoreTake(g_snapMutex, portMAX_DELAY);
-  g_snapshot.backlightDimmed = g_backlight.dimmed(now);
+  const ble::LinkState link = g_snapshot.link;
   xSemaphoreGive(g_snapMutex);
+  bool inhibit = link == ble::LinkState::BindPrompt || g_gesture.state() != ui::AcUi::Idle;
+#if STAY_AWAKE_ON_USB_HOST
+  inhibit = inhibit || board::usbHostConnected();
+#endif
+  if (g_sleep.shouldSleep(now, inhibit)) xTaskNotify(g_powerTask, NOTIFY_SLEEP, eSetBits);
 }
 
-// Any touch counts as activity (wakes the backlight).
-void onTouchPressed(lv_event_t*) { g_backlight.activity(nowMs()); }
+// Any touch counts as activity.
+void onTouchPressed(lv_event_t*) { g_sleep.activity(nowMs()); }
 
 void logTelemetry(const solix::Telemetry& t) {
   ESP_LOGI(TAG, "soc=%d%% chg=%d in=%dW out=%dW ac=%d tleft=%d(0.1h) temp=%dC", t.soc ? *t.soc : -1,
@@ -163,6 +258,14 @@ void linkTask(void*) {
         case ble::Action::Log: ESP_LOGI(TAG, "%s", a.text.c_str()); break;
       }
     }
+    if (ev->kind == ble::Event::LowPower) g_central.setLowPower(ev->flag);
+    // A link that comes up while asleep negotiates at full speed, then drops
+    // to the slow interval once it is live.
+    static ble::LinkState prevState = ble::LinkState::Boot;
+    if (fsm.state() != prevState) {
+      prevState = fsm.state();
+      if (prevState == ble::LinkState::Live && fsm.lowPower()) g_central.setLowPower(true);
+    }
     publishSnapshot(fsm);
     if (ev->kind == ble::Event::Tick && fsm.state() == ble::LinkState::Live) {
       static uint32_t lastSavedUnix = 0;
@@ -191,7 +294,12 @@ void linkTask(void*) {
 
 extern "C" void app_main() {
   ESP_LOGI(TAG, "solix-gauge boot, build %s %s", __DATE__, __TIME__);
+  // NimBLE logs every GATT write at info level; at 115200 baud that keeps the
+  // chip awake for milliseconds per line.
+  esp_log_level_set("NimBLE", ESP_LOG_WARN);
+#if LOG_BLE_PACKETS
   esp_log_level_set("central", ESP_LOG_DEBUG);
+#endif
 
   g_snapMutex = xSemaphoreCreateMutex();
   g_settings = store::loadSettings();
@@ -201,6 +309,14 @@ extern "C" void app_main() {
            static_cast<unsigned long>(unixNow()));
   ESP_LOGI(TAG, "client uuid %s, bound=%d, addr=%s", g_settings.clientUuid, g_settings.bound,
            g_settings.hasAddr ? solix::toHex(g_settings.addr, 6).c_str() : "none");
+
+  {
+    const store::SleepStats prev = store::loadSleepStats();
+    ESP_LOGI(TAG, "previous run: %lu wakes, screen off %lu s, chip in light sleep %lu s",
+             static_cast<unsigned long>(prev.wakes), static_cast<unsigned long>(prev.screenOffS),
+             static_cast<unsigned long>(prev.chipSleptS));
+    store::saveSleepStats({});
+  }
 
   board::boardInit();
   board::displayInit();
@@ -213,7 +329,7 @@ extern "C" void app_main() {
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
     if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
-  g_backlight.activity(nowMs());
+  g_sleep.activity(nowMs());
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);
 
   g_events = xQueueCreate(16, sizeof(ble::Event*));
@@ -238,7 +354,8 @@ extern "C" void app_main() {
 
   const esp_timer_create_args_t targs = {.callback = onTick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,
                                          .name = "tick", .skip_unhandled_events = true};
-  esp_timer_handle_t tick;
-  ESP_ERROR_CHECK(esp_timer_create(&targs, &tick));
-  ESP_ERROR_CHECK(esp_timer_start_periodic(tick, timing::LINK_TICK_MS * 1000));
+  xTaskCreate(powerTask, "power", 4096, nullptr, 6, &g_powerTask);
+  board::powerInit(onWakeIsr);
+  ESP_ERROR_CHECK(esp_timer_create(&targs, &g_tickTimer));
+  ESP_ERROR_CHECK(esp_timer_start_periodic(g_tickTimer, timing::LINK_TICK_MS * 1000));
 }

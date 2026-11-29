@@ -39,6 +39,7 @@ uint16_t g_telHandle = 0;
 uint16_t g_telEndHandle = 0;
 bool g_ready = false;
 bool g_synced = false;
+bool g_lowPower = false;
 
 int gapEvent(struct ble_gap_event* ev, void* arg);
 
@@ -47,7 +48,10 @@ void beginScan() {
   // Extended discovery reports both legacy and BLE 5 extended advertisements.
   struct ble_gap_ext_disc_params p = {};
   p.passive = 0;  // active: the UUID or name may live in the scan response
-  p.itvl = 0x50;
+  // Awake: listen 30 ms in every 50 ms. Asleep: 30 ms in every 1.28 s, which
+  // still catches the S2000 (it advertises several times a second) within a
+  // few seconds but leaves the radio off 98 % of the time.
+  p.itvl = g_lowPower ? 0x800 : 0x50;
   p.window = 0x30;
   int rc = ble_gap_ext_disc(g_ownAddrType, 0, 0, 1, 0, 0, &p, nullptr, gapEvent, nullptr);
   if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "ble_gap_ext_disc rc=%d", rc);
@@ -205,6 +209,14 @@ int gapEvent(struct ble_gap_event* ev, void*) {
       resetConn();
       if (g_cb.onDisconnected) g_cb.onDisconnected();
       return 0;
+    case BLE_GAP_EVENT_CONN_UPDATE: {
+      struct ble_gap_conn_desc d;
+      if (ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0) {
+        ESP_LOGI(TAG, "conn params: interval %u.%02u ms, timeout %u ms (status %d)", d.conn_itvl * 5 / 4,
+                 (d.conn_itvl * 125) % 100, d.supervision_timeout * 10, ev->conn_update.status);
+      }
+      return 0;
+    }
     case BLE_GAP_EVENT_MTU:
       ESP_LOGI(TAG, "mtu event value=%u", ev->mtu.value);
       return 0;
@@ -281,6 +293,24 @@ bool Central::write(const solix::Bytes& packet) {
                            : ble_gattc_write_flat(g_conn, g_cmdHandle, packet.data(), packet.size(), onCmdWritten, nullptr);
   if (rc != 0) ESP_LOGW(TAG, "write rc=%d", rc);
   return rc == 0;
+}
+
+void Central::setLowPower(bool on) {
+  const bool changed = g_lowPower != on;
+  g_lowPower = on;
+  if (changed && ble_gap_disc_active()) {
+    ble_gap_disc_cancel();
+    beginScan();
+  }
+  if (g_conn == BLE_HS_CONN_HANDLE_NONE) return;
+  // Connection interval in 1.25 ms units, supervision timeout in 10 ms units.
+  struct ble_gap_upd_params p = {};
+  p.itvl_min = on ? 400 : 24;   // 500 ms asleep, 30 ms awake
+  p.itvl_max = on ? 480 : 40;   // 600 ms asleep, 50 ms awake
+  p.latency = 0;
+  p.supervision_timeout = on ? 600 : 400;  // 6 s asleep, 4 s awake
+  int rc = ble_gap_update_params(g_conn, &p);
+  if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "conn param update rc=%d", rc);
 }
 
 }  // namespace ble

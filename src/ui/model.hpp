@@ -11,7 +11,7 @@ struct Snapshot {
   ble::LinkState link = ble::LinkState::Boot;
   ble::AcCmdState acCmd = ble::AcCmdState::Idle;
   std::optional<solix::Telemetry> t;
-  bool backlightDimmed = false;
+  bool backlightDimmed = false;  // screen is off, or has only just woken: ignore touches
 };
 
 }  // namespace ui

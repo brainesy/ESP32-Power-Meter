@@ -13,6 +13,9 @@ lv_display_t* lvDisplay();
 void lvglLock();
 void lvglUnlock();
 
+// Screen fully off (backlight, panel sleep, LVGL paused) or back on. Blocks for
+// about 120 ms when waking. Call from a task, not from an interrupt.
+void displaySleep(bool asleep);
 // FreeRTOS task body: runs lv_timer_handler under the lock.
 void uiTask(void*);
 

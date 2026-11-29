@@ -260,6 +260,43 @@ static void test_live_polls_status_while_quiet() {
   TEST_ASSERT_TRUE(h.count(Action::Write) > before);  // status request re-sent
 }
 
+static void test_low_power_polls_rarely_and_tolerates_silence() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.ev(Event::Packet, telemetryPacket(true));
+  Event e;
+  e.kind = Event::LowPower;
+  e.flag = true;
+  e.nowMs = h.now;
+  h.fsm.handle(e);
+  h.tick(timing::LIVE_POLL_MS + 100);
+  TEST_ASSERT_EQUAL(0, h.count(Action::Write));  // no 5 s poll while asleep
+  h.tick(timing::TELEMETRY_LOSS_MS);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Live);  // silence is fine while asleep
+  h.tick(timing::SLEEP_POLL_MS);
+  TEST_ASSERT_EQUAL(1, h.count(Action::Write));  // the slow poll
+  h.tick(timing::SLEEP_TELEMETRY_LOSS_MS);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Lost);  // but not for ever
+}
+
+static void test_wake_requests_snapshot_and_restarts_loss_timer() {
+  Harness h(true);
+  h.connectAndNegotiate();
+  h.ev(Event::Packet, telemetryPacket(true));
+  Event e;
+  e.kind = Event::LowPower;
+  e.flag = true;
+  e.nowMs = h.now;
+  h.fsm.handle(e);
+  h.tick(timing::TELEMETRY_LOSS_MS + 5000);  // asleep longer than the awake loss timeout
+  e.flag = false;
+  e.nowMs = h.now;
+  h.last = h.fsm.handle(e);
+  TEST_ASSERT_EQUAL(1, h.count(Action::Write));  // fresh snapshot requested on wake
+  h.tick(1000);
+  TEST_ASSERT_TRUE(h.fsm.state() == LinkState::Live);  // not declared lost on waking
+}
+
 static void test_live_disconnect_goes_lost_and_found_reconnects() {
   Harness h(true);
   h.connectAndNegotiate();
@@ -382,6 +419,8 @@ void run_link_fsm_tests() {
   RUN_TEST(test_repair_tap_from_bound_elsewhere_reconnects_in_bind_mode);
   RUN_TEST(test_live_loss_after_10s);
   RUN_TEST(test_live_polls_status_while_quiet);
+  RUN_TEST(test_low_power_polls_rarely_and_tolerates_silence);
+  RUN_TEST(test_wake_requests_snapshot_and_restarts_loss_timer);
   RUN_TEST(test_live_disconnect_goes_lost_and_found_reconnects);
   RUN_TEST(test_scan_backoff_doubles_to_30s);
   RUN_TEST(test_off_after_120s_scanning);

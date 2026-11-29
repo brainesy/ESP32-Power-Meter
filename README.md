@@ -40,6 +40,26 @@ pio test -e native
 
 Last measured build: RAM 72268 B static, Flash 1221662 B.
 
+## Before you start: the S2000 must be Bluetooth-only
+
+The gauge only works while the S2000 is **not** set up on Wi-Fi.
+
+- **On Wi-Fi** the S2000 accepts the gauge, then drops it about five seconds
+  later and stops advertising. The screen shows "Searching...", or goes green
+  briefly and then grey. Remove the Wi-Fi network from the S2000 in the Anker
+  app to fix it. (The cost is remote access through the app.)
+- **Bluetooth-only** the S2000 serves one client at a time: the gauge connects
+  when the Anker app is not connected, and the app connects when the gauge is
+  not. Whichever holds the link hides the S2000 from the other.
+
+In the serial log the Wi-Fi case looks like this, repeating:
+
+```
+rx 0029: (undecryptable) 00a30101     <- notice from the S2000 (also seen as 4029)
+negotiated; device serial ...
+disconnected reason=531               <- the S2000 hung up
+```
+
 ## First run and pairing
 
 1. Switch Bluetooth fully off on every phone or tablet that has the Anker app
@@ -78,9 +98,26 @@ switch AC output on a real S2000.
 The serial log shows `ac command sent`, then `ac command confirmed by
 telemetry`, or `ac command: no response` if the S2000 did not act on it.
 
+## Sleep
+
+Twenty seconds after the last touch or button press the screen turns off and
+the chip drops into light sleep. The Bluetooth link to the S2000 stays up at a
+slower pace (a status poll once a minute), so the numbers are current as soon
+as the screen comes back.
+
+- Touch the screen or press the side button to wake it. The touch that wakes
+  the screen does nothing else; taps are ignored for half a second after.
+- It does not sleep while the pairing prompt or the AC confirm screen is up.
+- With a computer attached over USB the gauge stays awake with the screen on.
+  A charger does not count: the board cannot tell one from a battery, so it
+  sleeps on a charger just as it does on a battery. To test sleep from a
+  laptop, set `STAY_AWAKE_ON_USB_HOST` to `0` in `src/config.hpp`.
+
+The timeout is `SLEEP_AFTER_MS` in `src/config.hpp`.
+
 ## Side button
 
-- Short press: wakes the backlight (it dims to 20 % after 60 s idle).
+- Short press: wakes the screen (see Sleep below).
 - Hold 5 s: factory reset. Clears the saved S2000 address and pairing and reboots.
 
 ## Serial log milestones
@@ -142,7 +179,7 @@ Tap the AC pill and confirm to switch AC output.
 src/solix/   protocol: framing, TLV, crypto, negotiation/bind session, telemetry
 src/ble/     link lifecycle state machine (pure) and NimBLE central (device)
 src/ui/      formatting helpers, AC gesture (pure), LVGL screen (device)
-src/board/   SPI/I2C/backlight/button, GC9A01 + LVGL port, CST816 touch
+src/board/   SPI/I2C/backlight/button, GC9A01 + LVGL port, CST816 touch, sleep/wake
 src/store/   NVS settings
 test/        host unit tests (pio test -e native)
 ```

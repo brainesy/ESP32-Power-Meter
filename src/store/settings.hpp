@@ -18,4 +18,14 @@ Settings loadSettings();
 void saveSettings(const Settings& s);
 void clearSettings();
 
+// Diagnostic totals from the last power-up, kept across a power cycle so a run
+// on a charger or battery can be read back afterwards over USB.
+struct SleepStats {
+  uint32_t screenOffS = 0;  // seconds spent with the screen off
+  uint32_t chipSleptS = 0;  // of those, seconds the chip was actually in light sleep
+  uint32_t wakes = 0;
+};
+SleepStats loadSleepStats();
+void saveSleepStats(const SleepStats& s);
+
 }  // namespace store

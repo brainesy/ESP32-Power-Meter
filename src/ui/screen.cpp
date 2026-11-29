@@ -93,7 +93,7 @@ void onPillEvent(lv_event_t* e) {
 }
 
 void onStatusClicked(lv_event_t*) {
-  if (!g_haveLast) return;
+  if (!g_haveLast || g_last.backlightDimmed) return;  // the tap that woke the screen
   if (g_last.link == LinkState::BoundElsewhere || g_last.link == LinkState::BindFailed) {
     if (g_cb.onTapRepair) g_cb.onTapRepair();
   }

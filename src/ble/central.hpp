@@ -26,6 +26,9 @@ class Central {
   void disconnect();
   bool write(const solix::Bytes& packet);
   bool connected() const;
+  // Low power (gauge asleep): slow connection interval and a sparse scan.
+  // Safe to call repeatedly; re-applies the settings to the current link.
+  void setLowPower(bool on);
 };
 
 }  // namespace ble

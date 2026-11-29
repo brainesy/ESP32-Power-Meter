@@ -35,6 +35,14 @@ void read(lv_indev_t*, lv_indev_data_t* data) {
 
 lv_indev_t* lvTouch() { return g_indev; }
 
+bool touchPressedNow() {
+  if (!g_tp) return false;
+  esp_lcd_touch_read_data(g_tp);
+  esp_lcd_touch_point_data_t pt = {};
+  uint8_t n = 0;
+  return esp_lcd_touch_get_data(g_tp, &pt, &n, 1) == ESP_OK && n > 0;
+}
+
 void touchInit() {
   esp_lcd_panel_io_handle_t io = nullptr;
   // Values from ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG(), which is C-only
@@ -61,6 +69,14 @@ void touchInit() {
     ESP_LOGE(TAG, "cst816 init failed: %s (touch disabled)", esp_err_to_name(err));
     return;
   }
+  // Stretch the interrupt pulse from the default ~1 ms to 20 ms (register 0xED,
+  // units of 0.1 ms) so a touch reliably wakes the chip from light sleep.
+  const uint8_t pulse = 200;
+  if (esp_lcd_panel_io_tx_param(io, 0xED, &pulse, 1) != ESP_OK) ESP_LOGW(TAG, "could not set touch INT pulse width");
+  // Ask for an interrupt on every touch and state change (register 0xFA:
+  // EnTouch | EnChange); some firmware variants only signal gestures by default.
+  const uint8_t irqCtl = 0x60;
+  if (esp_lcd_panel_io_tx_param(io, 0xFA, &irqCtl, 1) != ESP_OK) ESP_LOGW(TAG, "could not set touch INT mode");
   g_indev = lv_indev_create();
   lv_indev_set_type(g_indev, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(g_indev, read);

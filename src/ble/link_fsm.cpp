@@ -120,6 +120,15 @@ std::vector<Action> LinkFsm::handle(const Event& e) {
       }
       break;
 
+    case Event::LowPower:
+      lowPower_ = e.flag;
+      if (!lowPower_ && state_ == LinkState::Live) {
+        // Waking: the numbers may be up to a poll interval old. Ask for a fresh
+        // snapshot and give the link the normal awake timeout to answer.
+        lastTelemetryMs_ = now;
+        sendSubscribe(now, out);
+      }
+      break;
     case Event::UserAcToggle:
       if (state_ == LinkState::Live && telemetry_ && telemetry_->acOutputOn && ac_ == AcCmdState::Idle) {
         acTarget_ = !*telemetry_->acOutputOn;
@@ -196,12 +205,12 @@ void LinkFsm::onTick(uint32_t now, std::vector<Action>& out) {
       break;
 
     case LinkState::Live:
-      if (now - lastTelemetryMs_ >= TELEMETRY_LOSS_MS) {
+      if (now - lastTelemetryMs_ >= (lowPower_ ? SLEEP_TELEMETRY_LOSS_MS : TELEMETRY_LOSS_MS)) {
         out.push_back({Action::Log, {}, "telemetry lost"});
         dropLink(LinkState::Lost, now, out);
         break;
       }
-      if (now - lastSubscribeMs_ >= LIVE_POLL_MS) sendSubscribe(now, out);
+      if (now - lastSubscribeMs_ >= (lowPower_ ? SLEEP_POLL_MS : LIVE_POLL_MS)) sendSubscribe(now, out);
       if (ac_ == AcCmdState::Sending && now - acSentMs_ >= AC_RESPONSE_WAIT_MS) {
         ac_ = AcCmdState::NoResponse;
         acNoResponseMs_ = now;
@@ -224,17 +233,34 @@ void LinkFsm::onPacket(const Bytes& raw, uint32_t now, std::vector<Action>& out)
     if (state_ != LinkState::Negotiating && !isSessionState()) return;
     lastNegoMs_ = now;
     for (auto& reply : session_->onNegotiationPacket(pkt->cmd, pkt->payload)) out.push_back({Action::Write, reply});
+    // The authorization replies carry a status byte (00 accepted, 09 waiting for
+    // the power button, ...). Log it: it explains most pairing problems.
+    if (pkt->cmd == 0x4822 || pkt->cmd == 0x4827 || pkt->cmd == 0x4823) {
+      Bytes plain;
+      char cmdHex[5];
+      snprintf(cmdHex, sizeof(cmdHex), "%04x", pkt->cmd);
+      out.push_back({Action::Log, {}, std::string("auth reply ") + cmdHex + ": " +
+                                          (session_->openSession(pkt->payload, plain) ? toHex(plain) : "(undecryptable)")});
+    }
     if (state_ == LinkState::Negotiating && session_->authed()) {
       out.push_back({Action::Log, {}, "negotiated; device serial " + session_->deviceSerial()});
       enter(session_->bindMode() ? LinkState::BindPrompt : LinkState::Subscribing, now, out);
       subscribeRetried_ = false;
+#if DIAG_MODULE_QUERY
+      for (uint16_t op : {0x4020, 0x4030, 0x4027, 0x4028}) {
+        out.push_back({Action::Write, session_->buildSessionPacket(op, fromHex("a10121"))});
+      }
+#endif
       sendSubscribe(now, out);
     }
     return;
   }
 
   const bool sessionPattern = pkt->pattern == PATTERN_SESSION_RX_A || pkt->pattern == PATTERN_SESSION_RX_B;
-  if (sessionPattern && !isTelemetryCmd(pkt->cmd)) {
+  // The comms module answers its own (non-telemetry) requests on the pattern
+  // they were sent with.
+  const bool moduleReply = pkt->pattern == PATTERN_SESSION_TX;
+  if ((sessionPattern && !isTelemetryCmd(pkt->cmd)) || moduleReply) {
     // Command responses (e.g. to the AC toggle). Decrypt and log so the owner
     // can follow the AC command from the serial log.
     Bytes plain;

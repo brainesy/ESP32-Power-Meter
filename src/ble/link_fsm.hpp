@@ -26,10 +26,10 @@ struct LinkInputs {
 };
 
 struct Event {
-  enum Kind { Tick, ScanFound, Connected, Disconnected, Packet, UserTapRepair, UserAcToggle };
+  enum Kind { Tick, ScanFound, Connected, Disconnected, Packet, UserTapRepair, UserAcToggle, LowPower };
   Kind kind = Tick;
   solix::Bytes data;   // Packet: raw notification bytes
-  bool flag = false;
+  bool flag = false;   // LowPower: true when the gauge goes to sleep, false when it wakes
   uint32_t nowMs = 0;
 };
 
@@ -53,6 +53,7 @@ class LinkFsm {
   AcCmdState acState() const { return ac_; }
   const std::optional<solix::Telemetry>& telemetry() const { return telemetry_; }
   uint32_t lastTelemetryMs() const { return lastTelemetryMs_; }
+  bool lowPower() const { return lowPower_; }
   bool bindModeNext() const { return forceBind_ || !haveSavedBind_; }
 
  private:
@@ -78,6 +79,7 @@ class LinkFsm {
   uint32_t lastTelemetryMs_ = 0;
   int gcmFailures_ = 0;
   bool subscribeRetried_ = false;
+  bool lowPower_ = false;
   bool acTarget_ = false;
   uint32_t acSentMs_ = 0;
   uint32_t acNoResponseMs_ = 0;

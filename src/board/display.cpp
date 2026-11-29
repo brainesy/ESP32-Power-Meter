@@ -12,6 +12,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "esp_lcd_panel_commands.h"
+
+#include "board/board.hpp"
 #include "config.hpp"
 
 namespace board {
@@ -25,6 +28,10 @@ constexpr int BUF_LINES = 40;
 constexpr size_t BUF_BYTES = H_RES * BUF_LINES * 2;
 
 esp_lcd_panel_handle_t g_panel = nullptr;
+esp_lcd_panel_io_handle_t g_io = nullptr;
+esp_timer_handle_t g_tickTimer = nullptr;
+TaskHandle_t g_uiTask = nullptr;
+volatile bool g_uiPaused = false;
 lv_display_t* g_disp = nullptr;
 SemaphoreHandle_t g_lock = nullptr;
 
@@ -60,6 +67,7 @@ void displayInit() {
   io_cfg.lcd_cmd_bits = 8;
   io_cfg.lcd_param_bits = 8;
   ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io));
+  g_io = io;
 
   esp_lcd_panel_dev_config_t panel_cfg = {};
   panel_cfg.reset_gpio_num = pins::LCD_RST;
@@ -92,14 +100,47 @@ void displayInit() {
 
   const esp_timer_create_args_t targs = {.callback = tick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK,
                                          .name = "lv_tick", .skip_unhandled_events = true};
-  esp_timer_handle_t t;
-  ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-  ESP_ERROR_CHECK(esp_timer_start_periodic(t, 1000));
+  ESP_ERROR_CHECK(esp_timer_create(&targs, &g_tickTimer));
+  ESP_ERROR_CHECK(esp_timer_start_periodic(g_tickTimer, 1000));
   ESP_LOGI(TAG, "display init done (2x%u byte buffers)", static_cast<unsigned>(BUF_BYTES));
 }
 
+void displaySleep(bool asleep) {
+  lvglLock();
+  if (asleep) {
+    setBacklight(0);
+    esp_lcd_panel_disp_on_off(g_panel, false);
+    esp_lcd_panel_io_tx_param(g_io, LCD_CMD_SLPIN, nullptr, 0);
+    // Stop everything periodic so the chip can stay asleep: the 1 ms LVGL
+    // tick and the UI task loop.
+    esp_timer_stop(g_tickTimer);
+    g_uiPaused = true;
+  } else {
+    esp_lcd_panel_io_tx_param(g_io, LCD_CMD_SLPOUT, nullptr, 0);
+    esp_timer_start_periodic(g_tickTimer, 1000);
+    lv_obj_invalidate(lv_screen_active());
+    g_uiPaused = false;
+    if (g_uiTask) xTaskNotifyGive(g_uiTask);
+  }
+  lvglUnlock();
+  if (!asleep) {
+    // The panel needs 120 ms after sleep-out before it is switched on; the
+    // UI task redraws the screen in that time so no stale frame is shown.
+    vTaskDelay(pdMS_TO_TICKS(120));
+    lvglLock();
+    esp_lcd_panel_disp_on_off(g_panel, true);
+    lvglUnlock();
+    setBacklight(100);
+  }
+}
+
 void uiTask(void*) {
+  g_uiTask = xTaskGetCurrentTaskHandle();
   for (;;) {
+    if (g_uiPaused) {
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      continue;
+    }
     lvglLock();
     uint32_t wait = lv_timer_handler();
     lvglUnlock();

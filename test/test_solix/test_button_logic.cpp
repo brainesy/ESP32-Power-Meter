@@ -24,27 +24,34 @@ static void test_factory_reset_once_at_5s() {
   TEST_ASSERT_TRUE(b.update(true, 9100) == ButtonLogic::Out::Wake);
 }
 
-static void test_backlight_dims_after_60s() {
-  BacklightPolicy p;
+static void test_sleeps_20s_after_last_activity() {
+  SleepPolicy p;
   p.activity(1000);
-  TEST_ASSERT_EQUAL(100, p.percent(1000 + timing::BACKLIGHT_DIM_AFTER_MS - 1));
-  TEST_ASSERT_FALSE(p.dimmed(1000 + timing::BACKLIGHT_DIM_AFTER_MS - 1));
-  TEST_ASSERT_EQUAL(timing::BACKLIGHT_DIM_PERCENT, p.percent(1000 + timing::BACKLIGHT_DIM_AFTER_MS));
-  TEST_ASSERT_TRUE(p.dimmed(1000 + timing::BACKLIGHT_DIM_AFTER_MS));
+  TEST_ASSERT_FALSE(p.shouldSleep(1000 + timing::SLEEP_AFTER_MS - 1, false));
+  TEST_ASSERT_TRUE(p.shouldSleep(1000 + timing::SLEEP_AFTER_MS, false));
 }
 
-static void test_activity_restores_full() {
-  BacklightPolicy p;
+static void test_activity_restarts_sleep_countdown() {
+  SleepPolicy p;
   p.activity(0);
-  TEST_ASSERT_TRUE(p.dimmed(100000));
+  TEST_ASSERT_TRUE(p.shouldSleep(100000, false));
   p.activity(100000);
-  TEST_ASSERT_FALSE(p.dimmed(100001));
-  TEST_ASSERT_EQUAL(100, p.percent(100001));
+  TEST_ASSERT_FALSE(p.shouldSleep(100001, false));
+  TEST_ASSERT_TRUE(p.shouldSleep(100000 + timing::SLEEP_AFTER_MS, false));
+}
+
+static void test_inhibit_blocks_sleep_and_restarts_countdown() {
+  SleepPolicy p;
+  p.activity(0);
+  TEST_ASSERT_FALSE(p.shouldSleep(50000, true));   // pairing prompt on screen
+  TEST_ASSERT_FALSE(p.shouldSleep(50001, false));  // countdown starts when it clears
+  TEST_ASSERT_TRUE(p.shouldSleep(50000 + timing::SLEEP_AFTER_MS, false));
 }
 
 void run_button_logic_tests() {
   RUN_TEST(test_wake_on_press_edge_only);
   RUN_TEST(test_factory_reset_once_at_5s);
-  RUN_TEST(test_backlight_dims_after_60s);
-  RUN_TEST(test_activity_restores_full);
+  RUN_TEST(test_sleeps_20s_after_last_activity);
+  RUN_TEST(test_activity_restarts_sleep_countdown);
+  RUN_TEST(test_inhibit_blocks_sleep_and_restarts_countdown);
 }

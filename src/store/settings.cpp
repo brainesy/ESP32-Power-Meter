@@ -89,4 +89,27 @@ void clearSettings() {
   ESP_LOGW(TAG, "settings cleared");
 }
 
+SleepStats loadSleepStats() {
+  ensureNvs();
+  SleepStats st;
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return st;
+  nvs_get_u32(h, "slp_off", &st.screenOffS);
+  nvs_get_u32(h, "slp_chip", &st.chipSleptS);
+  nvs_get_u32(h, "slp_wakes", &st.wakes);
+  nvs_close(h);
+  return st;
+}
+
+void saveSleepStats(const SleepStats& st) {
+  ensureNvs();
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+  nvs_set_u32(h, "slp_off", st.screenOffS);
+  nvs_set_u32(h, "slp_chip", st.chipSleptS);
+  nvs_set_u32(h, "slp_wakes", st.wakes);
+  nvs_commit(h);
+  nvs_close(h);
+}
+
 }  // namespace store

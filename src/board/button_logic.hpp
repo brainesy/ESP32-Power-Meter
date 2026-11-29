@@ -5,7 +5,7 @@
 
 namespace board {
 
-// Side button: a press edge wakes the screen; holding 5 s is a factory reset.
+// Side button: a press edge counts as activity (and wakes the screen); holding 5 s is a factory reset.
 class ButtonLogic {
  public:
   enum class Out { None, Wake, FactoryReset };
@@ -29,12 +29,16 @@ class ButtonLogic {
   uint32_t pressMs_ = 0;
 };
 
-// Backlight: 100 % until BACKLIGHT_DIM_AFTER_MS after the last activity, then dim.
-class BacklightPolicy {
+// Decides when the gauge may sleep: SLEEP_AFTER_MS after the last activity.
+// While something on screen needs the user (pairing prompt, AC confirm) sleep
+// is inhibited and the countdown restarts when it clears.
+class SleepPolicy {
  public:
   void activity(uint32_t nowMs) { lastMs_ = nowMs; }
-  bool dimmed(uint32_t nowMs) const { return nowMs - lastMs_ >= timing::BACKLIGHT_DIM_AFTER_MS; }
-  uint8_t percent(uint32_t nowMs) const { return dimmed(nowMs) ? timing::BACKLIGHT_DIM_PERCENT : 100; }
+  bool shouldSleep(uint32_t nowMs, bool inhibit) {
+    if (inhibit) lastMs_ = nowMs;
+    return nowMs - lastMs_ >= timing::SLEEP_AFTER_MS;
+  }
 
  private:
   uint32_t lastMs_ = 0;

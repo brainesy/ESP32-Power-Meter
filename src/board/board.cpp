@@ -67,6 +67,12 @@ void boardInit() {
 }
 
 void setBacklight(uint8_t percent) {
+  if (percent == 0) {
+    // Stop the PWM with the pin driven low so it stays dark through light
+    // sleep, when the PWM clock is gated.
+    ledc_stop(LEDC_LOW_SPEED_MODE, BL_CHANNEL, 0);
+    return;
+  }
   if (percent > 100) percent = 100;
   const uint32_t duty = (1023u * percent) / 100u;
   ledc_set_duty(LEDC_LOW_SPEED_MODE, BL_CHANNEL, duty);
