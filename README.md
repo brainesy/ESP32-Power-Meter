@@ -4,8 +4,6 @@ A round desk gauge for the Anker Solix S2000 power station. It runs on a small
 ESP32-C3 board with a 1.28" round touch display and talks to the S2000 directly
 over Bluetooth Low Energy.
 
-No Wi-Fi, no cloud, no Anker account.
-
 <p align="center">
   <img src="docs/images/gauge-screen.png" width="256" alt="The gauge screen: a green battery ring at 72%, 4h 06m remaining, 0 W in, 318 W out, and the AC pill showing AC ON">
 </p>
