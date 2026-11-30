@@ -330,6 +330,7 @@ extern "C" void app_main() {
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
     if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
+  uiRenderTimer(nullptr);  // so the first frame shown is the connecting screen, not empty gauges
   board::displayStart();
   g_sleep.activity(nowMs());
   xTaskCreate(board::uiTask, "ui", 6144, nullptr, 4, nullptr);

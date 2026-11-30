@@ -31,6 +31,24 @@ static void test_ring_color_thresholds() {
   TEST_ASSERT_TRUE(ringColor(std::nullopt, true) == RingColor::Grey);
 }
 
+static void test_connecting_text_follows_link_progress() {
+  TEST_ASSERT_EQUAL_STRING("Searching for S2000", connectingText(LinkState::Boot).c_str());
+  TEST_ASSERT_EQUAL_STRING("Searching for S2000", connectingText(LinkState::Scanning).c_str());
+  TEST_ASSERT_EQUAL_STRING("Searching for S2000", connectingText(LinkState::Lost).c_str());
+  TEST_ASSERT_EQUAL_STRING("Connecting", connectingText(LinkState::Connecting).c_str());
+  TEST_ASSERT_EQUAL_STRING("Securing link", connectingText(LinkState::Negotiating).c_str());
+  TEST_ASSERT_EQUAL_STRING("Getting data", connectingText(LinkState::Subscribing).c_str());
+  TEST_ASSERT_EQUAL_STRING("S2000 not found", connectingText(LinkState::Off).c_str());
+}
+
+static void test_no_connecting_screen_when_live_or_user_needed() {
+  // Empty text means the connecting screen is not shown.
+  TEST_ASSERT_EQUAL_STRING("", connectingText(LinkState::Live).c_str());
+  TEST_ASSERT_EQUAL_STRING("", connectingText(LinkState::BindPrompt).c_str());
+  TEST_ASSERT_EQUAL_STRING("", connectingText(LinkState::BindFailed).c_str());
+  TEST_ASSERT_EQUAL_STRING("", connectingText(LinkState::BoundElsewhere).c_str());
+}
+
 static void test_status_lines() {
   TEST_ASSERT_EQUAL_STRING("Searching...", statusLine(LinkState::Scanning).c_str());
   TEST_ASSERT_EQUAL_STRING("Searching...", statusLine(LinkState::Lost).c_str());
@@ -55,5 +73,7 @@ void run_format_tests() {
   RUN_TEST(test_format_watts);
   RUN_TEST(test_ring_color_thresholds);
   RUN_TEST(test_status_lines);
+  RUN_TEST(test_connecting_text_follows_link_progress);
+  RUN_TEST(test_no_connecting_screen_when_live_or_user_needed);
   RUN_TEST(test_ac_pill_text);
 }

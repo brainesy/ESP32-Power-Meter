@@ -53,7 +53,51 @@ bool changed(T& slot, T value) {
 uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
 int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
 uint32_t g_timeColor = 0;
-bool g_bindHidden = true, g_confirmHidden = true;
+bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
+
+// Connecting screen: two ripple rings spreading from a pulsing Bluetooth icon.
+lv_obj_t *g_connOverlay, *g_connIcon, *g_connText, *g_connHint;
+lv_obj_t* g_ripple[2];
+constexpr int RIPPLE_MIN = 46, RIPPLE_MAX = 150, RIPPLE_MS = 2200, CONN_CENTER_DY = -24;
+
+void rippleExec(void* obj, int32_t v) {  // v: 0..1000 through one ripple
+  auto* o = static_cast<lv_obj_t*>(obj);
+  const int size = RIPPLE_MIN + (RIPPLE_MAX - RIPPLE_MIN) * v / 1000;
+  lv_obj_set_size(o, size, size);
+  lv_obj_set_style_border_opa(o, static_cast<lv_opa_t>(255 * (1000 - v) / 1000), 0);
+}
+
+void iconExec(void* obj, int32_t v) {
+  lv_obj_set_style_text_opa(static_cast<lv_obj_t*>(obj), static_cast<lv_opa_t>(v), 0);
+}
+
+void connAnimate(bool run) {
+  for (lv_obj_t* r : g_ripple) lv_anim_delete(r, rippleExec);
+  lv_anim_delete(g_connIcon, iconExec);
+  if (!run) return;
+  for (int i = 0; i < 2; ++i) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_ripple[i]);
+    lv_anim_set_exec_cb(&a, rippleExec);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_duration(&a, RIPPLE_MS);
+    lv_anim_set_delay(&a, i * RIPPLE_MS / 2);  // the second ring follows half a beat behind
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+  }
+  lv_anim_t p;
+  lv_anim_init(&p);
+  lv_anim_set_var(&p, g_connIcon);
+  lv_anim_set_exec_cb(&p, iconExec);
+  lv_anim_set_values(&p, 255, 110);
+  lv_anim_set_duration(&p, RIPPLE_MS / 2);
+  lv_anim_set_playback_duration(&p, RIPPLE_MS / 2);
+  lv_anim_set_repeat_count(&p, LV_ANIM_REPEAT_INFINITE);
+  lv_anim_set_path_cb(&p, lv_anim_path_ease_in_out);
+  lv_anim_start(&p);
+}
 
 void setBg(lv_obj_t* o, uint32_t& slot, uint32_t color) {
   if (changed(slot, color)) lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
@@ -203,6 +247,44 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_set_clickable(g_pillLbl, false);
 
   // Bind prompt overlay
+  // Connecting screen (below the pairing and confirm overlays)
+  g_connOverlay = lv_obj_create(scr);
+  lv_obj_set_size(g_connOverlay, 240, 240);
+  lv_obj_center(g_connOverlay);
+  lv_obj_set_style_radius(g_connOverlay, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_connOverlay, 0, 0);
+  lv_obj_set_style_pad_all(g_connOverlay, 0, 0);
+  lv_obj_set_style_bg_color(g_connOverlay, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(g_connOverlay, false);
+  for (lv_obj_t*& r : g_ripple) {
+    r = lv_obj_create(g_connOverlay);
+    lv_obj_set_size(r, RIPPLE_MIN, RIPPLE_MIN);
+    lv_obj_align(r, LV_ALIGN_CENTER, 0, CONN_CENTER_DY);
+    lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(r, lv_color_hex(C_BLUE), 0);
+    lv_obj_set_style_border_width(r, 3, 0);
+    lv_obj_set_style_border_opa(r, LV_OPA_TRANSP, 0);
+    lv_obj_set_scrollable(r, false);
+    lv_obj_set_clickable(r, false);
+  }
+  g_connIcon = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connIcon, &lv_font_montserrat_26, 0);
+  lv_obj_set_style_text_color(g_connIcon, lv_color_hex(C_BLUE), 0);
+  lv_label_set_text(g_connIcon, LV_SYMBOL_BLUETOOTH);
+  lv_obj_align(g_connIcon, LV_ALIGN_CENTER, 0, CONN_CENTER_DY);
+  g_connText = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connText, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(g_connText, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_connText, "");
+  lv_obj_align(g_connText, LV_ALIGN_CENTER, 0, 66);
+  g_connHint = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connHint, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(g_connHint, lv_color_hex(C_MUTED), 0);
+  lv_label_set_text(g_connHint, "");
+  lv_obj_align(g_connHint, LV_ALIGN_CENTER, 0, 86);
+  lv_obj_set_hidden(g_connOverlay, true);
+
   g_bindOverlay = lv_obj_create(scr);
   lv_obj_set_size(g_bindOverlay, 240, 240);
   lv_obj_center(g_bindOverlay);
@@ -311,6 +393,16 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
 
   // Overlays
+  const std::string connText = connectingText(s.link);
+  const bool showConn = !connText.empty();
+  if (changed(g_connHidden, !showConn)) {
+    lv_obj_set_hidden(g_connOverlay, !showConn);
+    connAnimate(showConn);
+  }
+  if (showConn) {
+    setText(g_connText, 6, connText);
+    setText(g_connHint, 7, s.link == LinkState::Off ? "still looking" : "");
+  }
   setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
   if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, dot);
   if (gesture.state() == AcUi::Confirm) setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");

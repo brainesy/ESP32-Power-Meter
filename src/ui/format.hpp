@@ -19,6 +19,10 @@ std::string formatWatts(std::optional<uint16_t> watts);
 RingColor ringColor(std::optional<uint8_t> soc, bool connected);
 // Line shown in place of time remaining when not Live; "" when Live
 std::string statusLine(ble::LinkState s);
+// Caption for the animated connecting screen, following the link's progress.
+// Empty when that screen should not be shown: the gauge is live, or it needs
+// the user (pairing prompt, pairing failed, paired to phone).
+std::string connectingText(ble::LinkState s);
 // Text inside the AC pill (the power symbol is added by the screen)
 std::string acPillText(std::optional<bool> acOn, ble::AcCmdState cmd);
 

@@ -29,6 +29,29 @@ RingColor ringColor(std::optional<uint8_t> soc, bool connected) {
   return RingColor::Red;
 }
 
+std::string connectingText(LinkState s) {
+  switch (s) {
+    case LinkState::Boot:
+    case LinkState::Scanning:
+    case LinkState::Lost:
+      return "Searching for S2000";
+    case LinkState::Connecting:
+      return "Connecting";
+    case LinkState::Negotiating:
+      return "Securing link";
+    case LinkState::Subscribing:
+      return "Getting data";
+    case LinkState::Off:
+      return "S2000 not found";
+    case LinkState::BindPrompt:
+    case LinkState::BindFailed:
+    case LinkState::BoundElsewhere:
+    case LinkState::Live:
+      return "";
+  }
+  return "";
+}
+
 std::string statusLine(LinkState s) {
   switch (s) {
     case LinkState::Boot:

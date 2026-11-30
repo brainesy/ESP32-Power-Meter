@@ -65,3 +65,7 @@ CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
 # With a USB host attached (development) stay out of light sleep so the serial
 # log and flashing keep working. On a charger or battery the chip sleeps.
 CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+
+# app_main builds the UI and draws the first frame on the main task, which
+# overflows the 3.5 KB default stack.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
