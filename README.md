@@ -36,6 +36,7 @@ see [Credits](#credits).
 - [How it works](#how-it-works)
 - [Project layout](#project-layout)
 - [Credits](#credits)
+- [Licence](#licence)
 
 ## Hardware
 
@@ -283,3 +284,7 @@ reference in [SolixBLE](https://github.com/flip-dots/SolixBLE) by Harvey
 Lelliott, with S2000 support contributed by moorecp in
 [pull request 65](https://github.com/flip-dots/SolixBLE/pull/65). SolixBLE is
 MIT licensed. Details are in [NOTICE.md](NOTICE.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
