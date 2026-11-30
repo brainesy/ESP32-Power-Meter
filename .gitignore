@@ -7,3 +7,4 @@ sdkconfig.esp32c3
 .idea/
 .vscode/
 *.iml
+.superpowers/
