@@ -17,6 +17,9 @@ namespace {
 constexpr uint32_t C_BG = 0x0b0f14, C_TEXT = 0xe8eef5, C_MUTED = 0x8a94a0, C_PANEL = 0x1d2733;
 constexpr uint32_t C_GREEN = 0x4cd37a, C_AMBER = 0xffb547, C_RED = 0xff5c5c, C_GREY = 0x394552, C_BLUE = 0x3fa9f5;
 constexpr uint32_t C_GREEN_DARK = 0x1a3b27;
+// AC pill when off. A neutral dark grey: this panel renders dark blue-greys
+// (such as C_PANEL) as a strong blue.
+constexpr uint32_t C_PILL_OFF = 0x2f3133;
 
 AcGesture* g_gesture = nullptr;
 ScreenCallbacks g_cb;
@@ -172,8 +175,9 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
 
   // Battery ring
   g_arc = lv_arc_create(scr);
-  lv_obj_set_size(g_arc, 228, 228);
-  lv_obj_center(g_arc);
+  lv_obj_set_size(g_arc, 236, 236);  // 2 px in from the edge of the round panel
+  // The visible glass sits about 1 px lower than the panel's pixel centre.
+  lv_obj_align(g_arc, LV_ALIGN_CENTER, 0, 1);
   lv_arc_set_rotation(g_arc, 270);
   lv_arc_set_bg_angles(g_arc, 0, 360);
   lv_arc_set_range(g_arc, 0, 100);
@@ -229,13 +233,13 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
 
   // AC pill: tap to open the confirm overlay
   g_pill = lv_obj_create(scr);
-  // Sized and placed to sit wholly inside the battery ring (inner radius 102).
+  // Sized and placed to sit wholly inside the battery ring (inner radius 106).
   lv_obj_set_size(g_pill, 100, 28);
   lv_obj_align(g_pill, LV_ALIGN_TOP_MID, 0, 178);
   lv_obj_set_style_radius(g_pill, 14, 0);
   lv_obj_set_style_border_width(g_pill, 0, 0);
   lv_obj_set_style_pad_all(g_pill, 0, 0);
-  lv_obj_set_style_bg_color(g_pill, lv_color_hex(C_PANEL), 0);
+  lv_obj_set_style_bg_color(g_pill, lv_color_hex(C_PILL_OFF), 0);
   lv_obj_set_scrollable(g_pill, false);
   lv_obj_set_clickable(g_pill, true);
   lv_obj_add_event_cb(g_pill, onPillEvent, LV_EVENT_ALL, nullptr);
@@ -389,7 +393,7 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   const std::optional<bool> acOn = s.t ? s.t->acOutputOn : std::nullopt;
   setText(g_pillLbl, 4, std::string(LV_SYMBOL_POWER " ") + acPillText(acOn, s.acCmd));
   const bool acLit = acOn && *acOn && live;
-  setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PANEL);
+  setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PILL_OFF);
   if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
 
   // Overlays

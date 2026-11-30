@@ -81,13 +81,16 @@ binding back.
 | Element | Meaning |
 |---|---|
 | Outer ring | Battery %. Green ≥ 20 %, amber 10–19 %, red < 10 %, grey when not live |
-| Dot at top | Grey: searching. Blue: live. Amber: paired to phone. Blinking: waiting for the button press |
+| Dot at top | Blue: live. Amber: paired to phone. Blinking: waiting for the button press |
 | Big number | State of charge |
-| Line under it | Time remaining in large type (white: to empty, green: to full), or a status: "Searching...", "S2000 off or out of range", "Didn't pair. Tap to retry." |
+| Line under it | Time remaining in large type (white: to empty, green: to full), or a status that needs you: "Paired to phone • tap to re-pair", "Didn't pair. Tap to retry." |
 | IN / OUT | Total input watts (AC + solar) and total output watts |
 | AC pill | AC output state. Tap it to get the confirm screen |
 
-Values dim when the link is down; the last known numbers stay on screen.
+While the gauge is connecting (at start-up, or after the link drops) it shows
+an animated connecting screen instead: ripple rings around a Bluetooth icon,
+with a caption that follows progress ("Searching for S2000", "Connecting",
+"Securing link", "Getting data", and "S2000 not found" after two minutes).
 
 ## AC output control
 
