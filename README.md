@@ -1,7 +1,7 @@
 # Solix S2000 Bluetooth Gauge
 
 A round desk gauge for the Anker Solix S2000 power station. It runs on a small
-ESP32-C3 board with a 1.28" round touch display and talks to the S2000 directly
+[ESP32-C3 board](https://www.aliexpress.com/item/1005008617133459.html) with a 1.28" round touch display and talks to the S2000 directly
 over Bluetooth Low Energy.
 
 <p align="center">
@@ -42,7 +42,7 @@ see [Credits](#credits).
 
 | Part | Detail |
 |---|---|
-| Board | JCZN ESP32-2424S012C (the capacitive touch variant) |
+| Board | [JCZN ESP32-2424S012C](https://www.aliexpress.com/item/1005008617133459.html) (the capacitive touch variant) |
 | MCU | ESP32-C3-MINI-1U, 4 MB flash, no PSRAM |
 | Display | GC9A01, 240×240 round, SPI: SCLK 6, MOSI 7, CS 10, DC 2, backlight 3 |
 | Touch | CST816D, I2C address 0x15: SDA 4, SCL 5, INT 0, RST 1 |
