@@ -37,9 +37,10 @@ constexpr uint32_t NEGO_TOTAL_TIMEOUT_MS = 90'000;
 constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 8'000;
 constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
-// The screen drops the time line and re-centres the percentage once the S2000
-// has reported 0 W in and out for this long (so a load that dips to zero does
-// not make it jump about), and puts them back as soon as any power flows.
+// The screen starts without the time line and with the percentage lowered. It
+// switches to the full layout as soon as any power flows, and back once the
+// S2000 has reported 0 W in and out for this long (so a load that dips to zero
+// does not make it jump about).
 constexpr uint32_t IDLE_VIEW_AFTER_MS = 3'000;
 // Sleep: this long after the last touch or button press the screen turns off
 // and the chip is allowed into light sleep. The Bluetooth link is kept.

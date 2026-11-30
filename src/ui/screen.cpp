@@ -59,9 +59,10 @@ uint32_t g_timeColor = 0;
 bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
 // No power in or out: the time line is hidden and the BATTERY caption and
 // percentage move down to sit midway between the top of the ring and IN/OUT.
+// This is the layout a connection starts in; it changes once power flows.
 int g_idleView = -1;
-bool g_zeroFlow = false;
-uint32_t g_zeroSinceMs = 0;
+bool g_flowSeen = false;  // since the link last went live
+uint32_t g_lastFlowMs = 0;
 constexpr int BATTERY_Y = 30, SOC_Y = 44, IDLE_SHIFT_Y = 24;
 
 // Connecting screen: two ripple rings spreading from a pulsing Bluetooth icon.
@@ -374,10 +375,14 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
 
   // With nothing flowing there is no time remaining ("--"): hide that line and
   // move the percentage down into the space it leaves.
-  const bool zeroFlow = live && s.t && noPowerFlow(*s.t);
-  if (zeroFlow && !g_zeroFlow) g_zeroSinceMs = nowMs;
-  g_zeroFlow = zeroFlow;
-  const bool idleView = zeroFlow && nowMs - g_zeroSinceMs >= timing::IDLE_VIEW_AFTER_MS;
+  if (!live) {
+    g_flowSeen = false;
+  } else if (s.t && powerFlowing(*s.t)) {
+    g_flowSeen = true;
+    g_lastFlowMs = nowMs;
+  }
+  const bool recentFlow = g_flowSeen && nowMs - g_lastFlowMs < timing::IDLE_VIEW_AFTER_MS;
+  const bool idleView = live && !recentFlow;
   if (changed(g_idleView, idleView ? 1 : 0)) {
     const int dy = idleView ? IDLE_SHIFT_Y : 0;
     lv_obj_set_hidden(g_lblTime, idleView);

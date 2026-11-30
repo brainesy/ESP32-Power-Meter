@@ -68,23 +68,23 @@ static void test_ac_pill_text() {
   TEST_ASSERT_EQUAL_STRING("No response", acPillText(true, AcCmdState::NoResponse).c_str());
 }
 
-static void test_no_power_flow_needs_both_directions_at_zero() {
+static void test_power_flowing_needs_a_known_non_zero_wattage() {
   solix::Telemetry t;
-  TEST_ASSERT_FALSE(noPowerFlow(t));  // nothing reported yet: unknown, not idle
+  TEST_ASSERT_FALSE(powerFlowing(t));  // nothing reported yet
   t.acInW = 0;
   t.solarInW = 0;
-  TEST_ASSERT_FALSE(noPowerFlow(t));  // output still unknown
+  TEST_ASSERT_FALSE(powerFlowing(t));  // output still unknown
   t.powerOutW = 0;
-  TEST_ASSERT_TRUE(noPowerFlow(t));
+  TEST_ASSERT_FALSE(powerFlowing(t));
   t.powerOutW = 3;
-  TEST_ASSERT_FALSE(noPowerFlow(t));
+  TEST_ASSERT_TRUE(powerFlowing(t));
   t.powerOutW = 0;
   t.solarInW = 12;
-  TEST_ASSERT_FALSE(noPowerFlow(t));
+  TEST_ASSERT_TRUE(powerFlowing(t));
 }
 
 void run_format_tests() {
-  RUN_TEST(test_no_power_flow_needs_both_directions_at_zero);
+  RUN_TEST(test_power_flowing_needs_a_known_non_zero_wattage);
   RUN_TEST(test_format_time_cases);
   RUN_TEST(test_format_watts);
   RUN_TEST(test_ring_color_thresholds);
