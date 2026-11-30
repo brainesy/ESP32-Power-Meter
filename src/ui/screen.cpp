@@ -1,0 +1,442 @@
+#ifndef HOST_TEST
+#include "ui/screen.hpp"
+
+#include <string>
+
+#include "lvgl.h"
+
+#include "config.hpp"
+#include "ui/format.hpp"
+
+namespace ui {
+
+using ble::AcCmdState;
+using ble::LinkState;
+
+namespace {
+constexpr uint32_t C_BG = 0x0b0f14, C_TEXT = 0xe8eef5, C_MUTED = 0x8a94a0, C_PANEL = 0x1d2733;
+constexpr uint32_t C_GREEN = 0x4cd37a, C_AMBER = 0xffb547, C_RED = 0xff5c5c, C_GREY = 0x394552, C_BLUE = 0x3fa9f5;
+constexpr uint32_t C_GREEN_DARK = 0x1a3b27;
+// AC pill when off. A neutral dark grey: this panel renders dark blue-greys
+// (such as C_PANEL) as a strong blue.
+constexpr uint32_t C_PILL_OFF = 0x2f3133;
+
+AcGesture* g_gesture = nullptr;
+ScreenCallbacks g_cb;
+Snapshot g_last;
+bool g_haveLast = false;
+
+lv_obj_t *g_arc, *g_dot, *g_lblBattery, *g_lblSoc, *g_lblPct, *g_lblTime;
+lv_obj_t *g_lblInVal, *g_lblOutVal, *g_lblInHdr, *g_lblOutHdr;
+lv_obj_t *g_pill, *g_pillLbl;
+lv_obj_t *g_bindOverlay, *g_bindDot;
+lv_obj_t *g_confirm, *g_confirmQ, *g_btnYes, *g_btnCancel;
+
+// AC command handshake with the link: after a toggle request we wait to see the
+// link go non-Idle and back to Idle before telling the gesture it is finished.
+bool g_awaitSending = false;
+uint32_t g_requestMs = 0;
+
+std::string g_cache[8];
+
+void setText(lv_obj_t* lbl, int slot, const std::string& text) {
+  if (g_cache[slot] == text) return;
+  g_cache[slot] = text;
+  lv_label_set_text(lbl, text.c_str());
+}
+
+// LVGL style setters invalidate the object even when the value is unchanged,
+// so every per-frame style write goes through a cached setter.
+template <typename T>
+bool changed(T& slot, T value) {
+  if (slot == value) return false;
+  slot = value;
+  return true;
+}
+uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
+int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
+uint32_t g_timeColor = 0;
+bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
+// No power in or out: the time line is hidden and the BATTERY caption and
+// percentage move down to sit midway between the top of the ring and IN/OUT.
+// This is the layout a connection starts in; it changes once power flows.
+int g_idleView = -1;
+bool g_flowSeen = false;  // since the link last went live
+uint32_t g_lastFlowMs = 0;
+constexpr int BATTERY_Y = 30, SOC_Y = 44, IDLE_SHIFT_Y = 24;
+
+// Connecting screen: two ripple rings spreading from a pulsing Bluetooth icon.
+lv_obj_t *g_connOverlay, *g_connIcon, *g_connText, *g_connHint;
+lv_obj_t* g_ripple[2];
+constexpr int RIPPLE_MIN = 46, RIPPLE_MAX = 150, RIPPLE_MS = 2200, CONN_CENTER_DY = -24;
+
+void rippleExec(void* obj, int32_t v) {  // v: 0..1000 through one ripple
+  auto* o = static_cast<lv_obj_t*>(obj);
+  const int size = RIPPLE_MIN + (RIPPLE_MAX - RIPPLE_MIN) * v / 1000;
+  lv_obj_set_size(o, size, size);
+  lv_obj_set_style_border_opa(o, static_cast<lv_opa_t>(255 * (1000 - v) / 1000), 0);
+}
+
+void iconExec(void* obj, int32_t v) {
+  lv_obj_set_style_text_opa(static_cast<lv_obj_t*>(obj), static_cast<lv_opa_t>(v), 0);
+}
+
+void connAnimate(bool run) {
+  for (lv_obj_t* r : g_ripple) lv_anim_delete(r, rippleExec);
+  lv_anim_delete(g_connIcon, iconExec);
+  if (!run) return;
+  for (int i = 0; i < 2; ++i) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_ripple[i]);
+    lv_anim_set_exec_cb(&a, rippleExec);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_duration(&a, RIPPLE_MS);
+    lv_anim_set_delay(&a, i * RIPPLE_MS / 2);  // the second ring follows half a beat behind
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+  }
+  lv_anim_t p;
+  lv_anim_init(&p);
+  lv_anim_set_var(&p, g_connIcon);
+  lv_anim_set_exec_cb(&p, iconExec);
+  lv_anim_set_values(&p, 255, 110);
+  lv_anim_set_duration(&p, RIPPLE_MS / 2);
+  lv_anim_set_playback_duration(&p, RIPPLE_MS / 2);
+  lv_anim_set_repeat_count(&p, LV_ANIM_REPEAT_INFINITE);
+  lv_anim_set_path_cb(&p, lv_anim_path_ease_in_out);
+  lv_anim_start(&p);
+}
+
+void setBg(lv_obj_t* o, uint32_t& slot, uint32_t color) {
+  if (changed(slot, color)) lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+}
+void setHidden(lv_obj_t* o, bool& slot, bool hidden) {
+  if (changed(slot, hidden)) lv_obj_set_hidden(o, hidden);
+}
+
+lv_color_t ringLv(RingColor c) {
+  switch (c) {
+    case RingColor::Green: return lv_color_hex(C_GREEN);
+    case RingColor::Amber: return lv_color_hex(C_AMBER);
+    case RingColor::Red: return lv_color_hex(C_RED);
+    default: return lv_color_hex(C_GREY);
+  }
+}
+
+lv_obj_t* makeLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t color, int y) {
+  lv_obj_t* l = lv_label_create(parent);
+  lv_obj_set_style_text_font(l, font, 0);
+  lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+  lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+  lv_label_set_text(l, "");
+  return l;
+}
+
+void onPillEvent(lv_event_t* e) {
+  const lv_event_code_t code = lv_event_get_code(e);
+  const uint32_t now = lv_tick_get();
+  if (code == LV_EVENT_PRESSED) {
+    g_gesture->press(now, g_haveLast && g_last.backlightDimmed);
+  } else if (code == LV_EVENT_RELEASED) {
+    g_gesture->release(now);
+  } else if (code == LV_EVENT_PRESS_LOST) {
+    g_gesture->pressLost();
+  }
+}
+
+void onStatusClicked(lv_event_t*) {
+  if (!g_haveLast || g_last.backlightDimmed) return;  // the tap that woke the screen
+  if (g_last.link == LinkState::BoundElsewhere || g_last.link == LinkState::BindFailed) {
+    if (g_cb.onTapRepair) g_cb.onTapRepair();
+  }
+}
+
+void onYes(lv_event_t*) { g_gesture->confirmYes(); }
+void onCancel(lv_event_t*) { g_gesture->confirmCancel(); }
+
+lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_align_t align, int x, uint32_t bg, lv_event_cb_t cb) {
+  lv_obj_t* b = lv_button_create(parent);
+  lv_obj_set_size(b, 90, 44);
+  lv_obj_align(b, align, x, 40);
+  lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+  lv_obj_set_style_radius(b, 22, 0);
+  lv_obj_set_style_shadow_width(b, 0, 0);
+  lv_obj_t* l = lv_label_create(b);
+  lv_label_set_text(l, text);
+  lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+  lv_obj_center(l);
+  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, nullptr);
+  return b;
+}
+}  // namespace
+
+void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
+  g_gesture = &gesture;
+  g_cb = std::move(cb);
+  lv_obj_t* scr = lv_screen_active();
+  lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(scr, false);
+
+  // Battery ring
+  g_arc = lv_arc_create(scr);
+  lv_obj_set_size(g_arc, 236, 236);  // 2 px in from the edge of the round panel
+  // The visible glass sits about 1 px lower than the panel's pixel centre.
+  lv_obj_align(g_arc, LV_ALIGN_CENTER, 0, 1);
+  lv_arc_set_rotation(g_arc, 270);
+  lv_arc_set_bg_angles(g_arc, 0, 360);
+  lv_arc_set_range(g_arc, 0, 100);
+  lv_arc_set_value(g_arc, 0);
+  lv_obj_remove_style(g_arc, nullptr, LV_PART_KNOB);
+  lv_obj_set_clickable(g_arc, false);
+  lv_obj_set_style_arc_width(g_arc, 12, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(g_arc, 12, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(g_arc, true, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(g_arc, lv_color_hex(C_PANEL), LV_PART_MAIN);
+  lv_obj_set_style_arc_color(g_arc, lv_color_hex(C_GREY), LV_PART_INDICATOR);
+
+  // Bluetooth status dot
+  g_dot = lv_obj_create(scr);
+  lv_obj_set_size(g_dot, 8, 8);
+  lv_obj_set_style_radius(g_dot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_dot, 0, 0);
+  lv_obj_set_style_bg_color(g_dot, lv_color_hex(C_GREY), 0);
+  lv_obj_align(g_dot, LV_ALIGN_TOP_MID, 0, 22);
+  lv_obj_set_clickable(g_dot, false);
+
+  g_lblBattery = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, BATTERY_Y);
+  lv_label_set_text(g_lblBattery, "BATTERY");
+
+  g_lblSoc = makeLabel(scr, &lv_font_montserrat_48, C_TEXT, 44);
+  lv_label_set_text(g_lblSoc, "--");
+  lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, SOC_Y);
+  g_lblPct = lv_label_create(scr);
+  lv_obj_set_style_text_font(g_lblPct, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(g_lblPct, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_lblPct, "%");
+  lv_obj_align_to(g_lblPct, g_lblSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -8);
+
+  // Time remaining / status line (tappable for re-pair)
+  g_lblTime = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 106);
+  lv_obj_set_width(g_lblTime, 200);
+  lv_obj_set_style_text_align(g_lblTime, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_pad_ver(g_lblTime, 6, 0);
+  lv_obj_set_clickable(g_lblTime, true);
+  lv_obj_add_event_cb(g_lblTime, onStatusClicked, LV_EVENT_CLICKED, nullptr);
+
+  // IN / OUT columns
+  g_lblInHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 136);
+  lv_obj_align(g_lblInHdr, LV_ALIGN_TOP_MID, -45, 136);
+  lv_label_set_text(g_lblInHdr, "IN");
+  g_lblOutHdr = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 136);
+  lv_obj_align(g_lblOutHdr, LV_ALIGN_TOP_MID, 45, 136);
+  lv_label_set_text(g_lblOutHdr, "OUT");
+  g_lblInVal = makeLabel(scr, &lv_font_montserrat_20, C_GREEN, 150);
+  lv_obj_align(g_lblInVal, LV_ALIGN_TOP_MID, -45, 150);
+  g_lblOutVal = makeLabel(scr, &lv_font_montserrat_20, C_AMBER, 150);
+  lv_obj_align(g_lblOutVal, LV_ALIGN_TOP_MID, 45, 150);
+
+  // AC pill: tap to open the confirm overlay
+  g_pill = lv_obj_create(scr);
+  // Sized and placed to sit wholly inside the battery ring (inner radius 106).
+  lv_obj_set_size(g_pill, 100, 28);
+  lv_obj_align(g_pill, LV_ALIGN_TOP_MID, 0, 178);
+  lv_obj_set_style_radius(g_pill, 14, 0);
+  lv_obj_set_style_border_width(g_pill, 0, 0);
+  lv_obj_set_style_pad_all(g_pill, 0, 0);
+  lv_obj_set_style_bg_color(g_pill, lv_color_hex(C_PILL_OFF), 0);
+  lv_obj_set_scrollable(g_pill, false);
+  lv_obj_set_clickable(g_pill, true);
+  lv_obj_add_event_cb(g_pill, onPillEvent, LV_EVENT_ALL, nullptr);
+  g_pillLbl = lv_label_create(g_pill);
+  lv_obj_set_style_text_font(g_pillLbl, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_pillLbl, LV_SYMBOL_POWER " AC --");
+  lv_obj_center(g_pillLbl);
+  lv_obj_set_clickable(g_pillLbl, false);
+
+  // Bind prompt overlay
+  // Connecting screen (below the pairing and confirm overlays)
+  g_connOverlay = lv_obj_create(scr);
+  lv_obj_set_size(g_connOverlay, 240, 240);
+  lv_obj_center(g_connOverlay);
+  lv_obj_set_style_radius(g_connOverlay, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_connOverlay, 0, 0);
+  lv_obj_set_style_pad_all(g_connOverlay, 0, 0);
+  lv_obj_set_style_bg_color(g_connOverlay, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(g_connOverlay, false);
+  for (lv_obj_t*& r : g_ripple) {
+    r = lv_obj_create(g_connOverlay);
+    lv_obj_set_size(r, RIPPLE_MIN, RIPPLE_MIN);
+    lv_obj_align(r, LV_ALIGN_CENTER, 0, CONN_CENTER_DY);
+    lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(r, lv_color_hex(C_BLUE), 0);
+    lv_obj_set_style_border_width(r, 3, 0);
+    lv_obj_set_style_border_opa(r, LV_OPA_TRANSP, 0);
+    lv_obj_set_scrollable(r, false);
+    lv_obj_set_clickable(r, false);
+  }
+  g_connIcon = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connIcon, &lv_font_montserrat_26, 0);
+  lv_obj_set_style_text_color(g_connIcon, lv_color_hex(C_BLUE), 0);
+  lv_label_set_text(g_connIcon, LV_SYMBOL_BLUETOOTH);
+  lv_obj_align(g_connIcon, LV_ALIGN_CENTER, 0, CONN_CENTER_DY);
+  g_connText = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connText, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(g_connText, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_connText, "");
+  lv_obj_align(g_connText, LV_ALIGN_CENTER, 0, 66);
+  g_connHint = lv_label_create(g_connOverlay);
+  lv_obj_set_style_text_font(g_connHint, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(g_connHint, lv_color_hex(C_MUTED), 0);
+  lv_label_set_text(g_connHint, "");
+  lv_obj_align(g_connHint, LV_ALIGN_CENTER, 0, 86);
+  lv_obj_set_hidden(g_connOverlay, true);
+
+  g_bindOverlay = lv_obj_create(scr);
+  lv_obj_set_size(g_bindOverlay, 240, 240);
+  lv_obj_center(g_bindOverlay);
+  lv_obj_set_style_radius(g_bindOverlay, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_bindOverlay, 0, 0);
+  lv_obj_set_style_bg_color(g_bindOverlay, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(g_bindOverlay, false);
+  g_bindDot = lv_obj_create(g_bindOverlay);
+  lv_obj_set_size(g_bindDot, 14, 14);
+  lv_obj_set_style_radius(g_bindDot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_bindDot, 0, 0);
+  lv_obj_set_style_bg_color(g_bindDot, lv_color_hex(C_BLUE), 0);
+  lv_obj_align(g_bindDot, LV_ALIGN_TOP_MID, 0, 40);
+  lv_obj_t* bindText = lv_label_create(g_bindOverlay);
+  lv_obj_set_style_text_font(bindText, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(bindText, lv_color_hex(C_TEXT), 0);
+  lv_obj_set_width(bindText, 180);
+  lv_label_set_long_mode(bindText, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(bindText, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(bindText, "Press the power button on your S2000");
+  lv_obj_center(bindText);
+  lv_obj_set_hidden(g_bindOverlay, true);
+
+  // AC confirm overlay
+  g_confirm = lv_obj_create(scr);
+  lv_obj_set_size(g_confirm, 240, 240);
+  lv_obj_center(g_confirm);
+  lv_obj_set_style_radius(g_confirm, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_confirm, 0, 0);
+  lv_obj_set_style_bg_color(g_confirm, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(g_confirm, false);
+  g_confirmQ = lv_label_create(g_confirm);
+  lv_obj_set_style_text_font(g_confirmQ, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(g_confirmQ, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_confirmQ, "Turn AC OFF?");
+  lv_obj_align(g_confirmQ, LV_ALIGN_CENTER, 0, -30);
+  g_btnYes = makeButton(g_confirm, "Yes", LV_ALIGN_CENTER, -50, C_GREEN_DARK, onYes);
+  lv_obj_set_style_border_color(g_btnYes, lv_color_hex(C_GREEN), 0);
+  lv_obj_set_style_border_width(g_btnYes, 2, 0);
+  g_btnCancel = makeButton(g_confirm, "Cancel", LV_ALIGN_CENTER, 50, C_PANEL, onCancel);
+  lv_obj_set_hidden(g_confirm, true);
+}
+
+void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
+  g_last = s;
+  g_haveLast = true;
+  const bool live = s.link == LinkState::Live;
+  const bool connected = live || s.link == LinkState::BoundElsewhere;
+
+  // Gesture bookkeeping
+  gesture.tick(nowMs);
+  if (gesture.consumeToggleRequest()) {
+    g_awaitSending = true;
+    g_requestMs = nowMs;
+    if (g_cb.onAcToggle) g_cb.onAcToggle();
+  }
+  if (gesture.state() == AcUi::Sending) {
+    if (s.acCmd != AcCmdState::Idle) g_awaitSending = false;
+    const bool linkDone = !g_awaitSending && s.acCmd == AcCmdState::Idle;
+    const bool neverStarted = g_awaitSending && nowMs - g_requestMs > 1000;
+    if (linkDone || neverStarted) gesture.commandFinished();
+  }
+  if (!live && gesture.state() != AcUi::Idle && gesture.state() != AcUi::Sending) gesture.confirmCancel();
+
+  // Ring
+  const int soc = s.t && s.t->soc ? *s.t->soc : 0;
+  if (changed(g_lastSoc, soc)) lv_arc_set_value(g_arc, soc);
+  const RingColor rc = ringColor(s.t ? s.t->soc : std::nullopt, live);
+  if (changed(g_arcColor, static_cast<uint32_t>(rc))) lv_obj_set_style_arc_color(g_arc, ringLv(rc), LV_PART_INDICATOR);
+
+  // Bluetooth dot
+  uint32_t dot = C_GREY;
+  if (live) dot = C_BLUE;
+  else if (s.link == LinkState::BoundElsewhere) dot = C_AMBER;
+  else if (s.link == LinkState::BindPrompt) dot = (nowMs / 500) % 2 ? C_BLUE : C_BG;
+  setBg(g_dot, g_dotColor, dot);
+
+  // With nothing flowing there is no time remaining ("--"): hide that line and
+  // move the percentage down into the space it leaves.
+  if (!live) {
+    g_flowSeen = false;
+  } else if (s.t && powerFlowing(*s.t)) {
+    g_flowSeen = true;
+    g_lastFlowMs = nowMs;
+  }
+  const bool recentFlow = g_flowSeen && nowMs - g_lastFlowMs < timing::IDLE_VIEW_AFTER_MS;
+  const bool idleView = live && !recentFlow;
+  if (changed(g_idleView, idleView ? 1 : 0)) {
+    const int dy = idleView ? IDLE_SHIFT_Y : 0;
+    lv_obj_set_hidden(g_lblTime, idleView);
+    lv_obj_align(g_lblBattery, LV_ALIGN_TOP_MID, 0, BATTERY_Y + dy);
+    lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, SOC_Y + dy);
+  }
+
+  // Numbers
+  setText(g_lblSoc, 0, s.t && s.t->soc ? std::to_string(*s.t->soc) : "--");
+  lv_obj_align_to(g_lblPct, g_lblSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -8);
+  std::string line = statusLine(s.link);
+  const bool showTime = line.empty() && s.t;
+  if (showTime) line = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
+  // Time remaining is shown large; status messages are longer and stay small.
+  // Green = time to full (charging), white = time to empty.
+  uint32_t timeColor = C_MUTED;
+  if (showTime) timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_TEXT;
+  if (changed(g_timeBig, showTime ? 1 : 0)) {
+    lv_obj_set_style_text_font(g_lblTime, showTime ? &lv_font_montserrat_26 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_pad_ver(g_lblTime, showTime ? 2 : 6, 0);
+    lv_obj_align(g_lblTime, LV_ALIGN_TOP_MID, 0, showTime ? 99 : 106);
+  }
+  if (changed(g_timeColor, timeColor)) lv_obj_set_style_text_color(g_lblTime, lv_color_hex(timeColor), 0);
+  setText(g_lblTime, 1, line);
+  setText(g_lblInVal, 2, formatWatts(s.t ? s.t->inputW() : std::nullopt));
+  setText(g_lblOutVal, 3, formatWatts(s.t ? s.t->outputW() : std::nullopt));
+  const int opa = live ? LV_OPA_COVER : LV_OPA_40;
+  if (changed(g_valueOpa, opa))
+    for (lv_obj_t* o : {g_lblSoc, g_lblPct, g_lblInVal, g_lblOutVal}) lv_obj_set_style_text_opa(o, static_cast<lv_opa_t>(opa), 0);
+
+  // AC pill
+  const std::optional<bool> acOn = s.t ? s.t->acOutputOn : std::nullopt;
+  setText(g_pillLbl, 4, std::string(LV_SYMBOL_POWER " ") + acPillText(acOn, s.acCmd));
+  const bool acLit = acOn && *acOn && live;
+  setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PILL_OFF);
+  if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
+
+  // Overlays
+  const std::string connText = connectingText(s.link);
+  const bool showConn = !connText.empty();
+  if (changed(g_connHidden, !showConn)) {
+    lv_obj_set_hidden(g_connOverlay, !showConn);
+    connAnimate(showConn);
+  }
+  if (showConn) {
+    setText(g_connText, 6, connText);
+    setText(g_connHint, 7, s.link == LinkState::Off ? "still looking" : "");
+  }
+  setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
+  if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, dot);
+  if (gesture.state() == AcUi::Confirm) setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");
+  setHidden(g_confirm, g_confirmHidden, gesture.state() != AcUi::Confirm);
+  (void)connected;
+}
+
+}  // namespace ui
+#endif
