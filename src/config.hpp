@@ -39,10 +39,10 @@ constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
 // Sleep: this long after the last touch or button press the screen turns off
 // and the chip is allowed into light sleep. The Bluetooth link is kept.
-constexpr uint32_t SLEEP_AFTER_MS = 20'000;
+constexpr uint32_t SLEEP_AFTER_MS = 30'000;
 // Keep the screen on while a computer is attached over USB (a charger does
 // not count: it cannot be told apart from a battery). Set to 0 to test the
-// 20 s sleep from a laptop.
+// 30 s sleep from a laptop.
 #define STAY_AWAKE_ON_USB_HOST 1
 // After a wake, touches are ignored for this long so the tap that woke the
 // screen cannot also press something on it.

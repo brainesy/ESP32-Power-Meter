@@ -103,7 +103,7 @@ telemetry`, or `ac command: no response` if the S2000 did not act on it.
 
 ## Sleep
 
-Twenty seconds after the last touch or button press the screen turns off and
+Thirty seconds after the last touch or button press the screen turns off and
 the chip drops into light sleep. The Bluetooth link to the S2000 stays up at a
 slower pace (a status poll once a minute), so the numbers are current as soon
 as the screen comes back.

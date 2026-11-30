@@ -130,7 +130,7 @@ void IRAM_ATTR onWakeIsr() {
 }
 
 void powerTask(void*) {
-  store::SleepStats stats;  // this power-up only; the previous run's totals are logged at boot
+  store::SleepStats stats;  // this power-up only; saved on each wake, logged at the next boot
   uint32_t sleepStartMs = 0, sleepStartChipUs = 0;
   for (;;) {
     uint32_t bits = 0;
@@ -313,10 +313,12 @@ extern "C" void app_main() {
 
   {
     const store::SleepStats prev = store::loadSleepStats();
-    ESP_LOGI(TAG, "previous run: %lu wakes, screen off %lu s, chip in light sleep %lu s",
+    // Not cleared here: plugging into a computer boots the gauge once and opening the
+    // serial port resets it again, so a clear at boot would wipe the totals before anyone
+    // could read them. They are overwritten by the first wake of the next run that sleeps.
+    ESP_LOGI(TAG, "last run that slept: %lu wakes, screen off %lu s, chip in light sleep %lu s",
              static_cast<unsigned long>(prev.wakes), static_cast<unsigned long>(prev.screenOffS),
              static_cast<unsigned long>(prev.chipSleptS));
-    store::saveSleepStats({});
   }
 
   board::boardInit();
