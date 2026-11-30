@@ -57,6 +57,12 @@ uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g
 int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
 uint32_t g_timeColor = 0;
 bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
+// No power in or out: the time line is hidden and the BATTERY caption and
+// percentage move down to sit midway between the top of the ring and IN/OUT.
+int g_idleView = -1;
+bool g_zeroFlow = false;
+uint32_t g_zeroSinceMs = 0;
+constexpr int BATTERY_Y = 30, SOC_Y = 44, IDLE_SHIFT_Y = 24;
 
 // Connecting screen: two ripple rings spreading from a pulsing Bluetooth icon.
 lv_obj_t *g_connOverlay, *g_connIcon, *g_connText, *g_connHint;
@@ -199,12 +205,12 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_align(g_dot, LV_ALIGN_TOP_MID, 0, 22);
   lv_obj_set_clickable(g_dot, false);
 
-  g_lblBattery = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, 30);
+  g_lblBattery = makeLabel(scr, &lv_font_montserrat_12, C_MUTED, BATTERY_Y);
   lv_label_set_text(g_lblBattery, "BATTERY");
 
   g_lblSoc = makeLabel(scr, &lv_font_montserrat_48, C_TEXT, 44);
   lv_label_set_text(g_lblSoc, "--");
-  lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, 44);
+  lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, SOC_Y);
   g_lblPct = lv_label_create(scr);
   lv_obj_set_style_text_font(g_lblPct, &lv_font_montserrat_20, 0);
   lv_obj_set_style_text_color(g_lblPct, lv_color_hex(C_TEXT), 0);
@@ -365,6 +371,19 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   else if (s.link == LinkState::BoundElsewhere) dot = C_AMBER;
   else if (s.link == LinkState::BindPrompt) dot = (nowMs / 500) % 2 ? C_BLUE : C_BG;
   setBg(g_dot, g_dotColor, dot);
+
+  // With nothing flowing there is no time remaining ("--"): hide that line and
+  // move the percentage down into the space it leaves.
+  const bool zeroFlow = live && s.t && noPowerFlow(*s.t);
+  if (zeroFlow && !g_zeroFlow) g_zeroSinceMs = nowMs;
+  g_zeroFlow = zeroFlow;
+  const bool idleView = zeroFlow && nowMs - g_zeroSinceMs >= timing::IDLE_VIEW_AFTER_MS;
+  if (changed(g_idleView, idleView ? 1 : 0)) {
+    const int dy = idleView ? IDLE_SHIFT_Y : 0;
+    lv_obj_set_hidden(g_lblTime, idleView);
+    lv_obj_align(g_lblBattery, LV_ALIGN_TOP_MID, 0, BATTERY_Y + dy);
+    lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, -8, SOC_Y + dy);
+  }
 
   // Numbers
   setText(g_lblSoc, 0, s.t && s.t->soc ? std::to_string(*s.t->soc) : "--");

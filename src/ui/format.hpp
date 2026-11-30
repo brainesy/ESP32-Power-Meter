@@ -23,6 +23,10 @@ std::string statusLine(ble::LinkState s);
 // Empty when that screen should not be shown: the gauge is live, or it needs
 // the user (pairing prompt, pairing failed, paired to phone).
 std::string connectingText(ble::LinkState s);
+// True when the S2000 reports exactly 0 W both in and out. There is then no
+// time remaining to show, so the screen hides that line and moves the
+// percentage down into the gap.
+bool noPowerFlow(const solix::Telemetry& t);
 // Text inside the AC pill (the power symbol is added by the screen)
 std::string acPillText(std::optional<bool> acOn, ble::AcCmdState cmd);
 

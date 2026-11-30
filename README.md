@@ -87,6 +87,8 @@ binding back.
 | IN / OUT | Total input watts (AC + solar) and total output watts |
 | AC pill | AC output state. Tap it to get the confirm screen |
 
+When the S2000 reports 0 W both in and out for 3 seconds there is no time remaining to show, so that line is hidden and the percentage moves down into the gap. The line returns as soon as any power flows.
+
 While the gauge is connecting (at start-up, or after the link drops) it shows
 an animated connecting screen instead: ripple rings around a Bluetooth icon,
 with a caption that follows progress ("Searching for S2000", "Connecting",

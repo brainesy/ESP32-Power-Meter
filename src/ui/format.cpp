@@ -29,6 +29,11 @@ RingColor ringColor(std::optional<uint8_t> soc, bool connected) {
   return RingColor::Red;
 }
 
+bool noPowerFlow(const solix::Telemetry& t) {
+  const auto in = t.inputW(), out = t.outputW();
+  return in && out && *in == 0 && *out == 0;
+}
+
 std::string connectingText(LinkState s) {
   switch (s) {
     case LinkState::Boot:
