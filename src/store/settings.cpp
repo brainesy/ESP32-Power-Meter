@@ -89,6 +89,25 @@ void clearSettings() {
   ESP_LOGW(TAG, "settings cleared");
 }
 
+bool loadSleepEnabled() {
+  ensureNvs();
+  uint8_t v = 1;
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return true;
+  nvs_get_u8(h, "sleep_on", &v);
+  nvs_close(h);
+  return v != 0;
+}
+
+void saveSleepEnabled(bool enabled) {
+  ensureNvs();
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+  nvs_set_u8(h, "sleep_on", enabled ? 1 : 0);
+  nvs_commit(h);
+  nvs_close(h);
+}
+
 SleepStats loadSleepStats() {
   ensureNvs();
   SleepStats st;

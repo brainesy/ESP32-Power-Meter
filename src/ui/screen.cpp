@@ -109,6 +109,63 @@ void connAnimate(bool run) {
   lv_anim_start(&p);
 }
 
+// Settings panel: slides in from the right on a swipe left, out on a swipe right.
+lv_obj_t *g_settings, *g_sleepSwitch, *g_sleepHint;
+bool g_settingsOpen = false;
+constexpr int SETTINGS_SLIDE_MS = 220;
+
+void settingsXExec(void* obj, int32_t x) { lv_obj_set_x(static_cast<lv_obj_t*>(obj), x); }
+void settingsHideWhenClosed(lv_anim_t*) {
+  if (!g_settingsOpen) lv_obj_set_hidden(g_settings, true);
+}
+
+void settingsShow(bool open, bool animate) {
+  if (open == g_settingsOpen) return;
+  g_settingsOpen = open;
+  lv_anim_delete(g_settings, settingsXExec);
+  if (!animate) {
+    lv_obj_set_x(g_settings, open ? 0 : 240);
+    lv_obj_set_hidden(g_settings, !open);
+    return;
+  }
+  lv_obj_set_hidden(g_settings, false);
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, g_settings);
+  lv_anim_set_exec_cb(&a, settingsXExec);
+  lv_anim_set_values(&a, lv_obj_get_x(g_settings), open ? 0 : 240);
+  lv_anim_set_duration(&a, SETTINGS_SLIDE_MS);
+  lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+  lv_anim_set_completed_cb(&a, settingsHideWhenClosed);
+  lv_anim_start(&a);
+}
+
+void sleepHintText(bool enabled) {
+  const std::string on = "Screen turns off after " + std::to_string(timing::SLEEP_AFTER_MS / 1000) + " s";
+  lv_label_set_text(g_sleepHint, enabled ? on.c_str() : "Screen stays on");
+}
+
+void onSleepSwitch(lv_event_t*) {
+  const bool enabled = lv_obj_has_state(g_sleepSwitch, LV_STATE_CHECKED);
+  sleepHintText(enabled);
+  if (g_cb.onSleepSetting) g_cb.onSleepSetting(enabled);
+}
+
+// Swipes anywhere on the screen. A swipe that began on the AC pill must not
+// also count as a tap on it.
+void onScreenGesture(lv_event_t*) {
+  if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
+  const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+  if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+  g_gesture->pressLost();
+  if (dir == LV_DIR_LEFT) {
+    // Not over a screen that is waiting for an answer.
+    if (g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt) settingsShow(true, true);
+  } else {
+    settingsShow(false, true);
+  }
+}
+
 void setBg(lv_obj_t* o, uint32_t& slot, uint32_t color) {
   if (changed(slot, color)) lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
 }
@@ -173,12 +230,13 @@ lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_align_t align, int x
 }
 }  // namespace
 
-void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
+void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
   g_gesture = &gesture;
   g_cb = std::move(cb);
   lv_obj_t* scr = lv_screen_active();
   lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
   lv_obj_set_scrollable(scr, false);
+  lv_obj_add_event_cb(scr, onScreenGesture, LV_EVENT_GESTURE, nullptr);
 
   // Battery ring
   g_arc = lv_arc_create(scr);
@@ -337,6 +395,46 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb) {
   lv_obj_set_style_border_width(g_btnYes, 2, 0);
   g_btnCancel = makeButton(g_confirm, "Cancel", LV_ALIGN_CENTER, 50, C_PANEL, onCancel);
   lv_obj_set_hidden(g_confirm, true);
+
+  // Settings panel (on top of everything)
+  g_settings = lv_obj_create(scr);
+  lv_obj_set_size(g_settings, 240, 240);
+  lv_obj_set_pos(g_settings, 240, 0);
+  lv_obj_set_style_radius(g_settings, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(g_settings, 0, 0);
+  lv_obj_set_style_pad_all(g_settings, 0, 0);
+  lv_obj_set_style_bg_color(g_settings, lv_color_hex(C_BG), 0);
+  lv_obj_set_scrollable(g_settings, false);
+  lv_obj_t* title = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(title, "Settings");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 44);
+  lv_obj_t* sleepLbl = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(sleepLbl, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(sleepLbl, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(sleepLbl, "Sleep");
+  lv_obj_align(sleepLbl, LV_ALIGN_LEFT_MID, 44, -6);
+  g_sleepSwitch = lv_switch_create(g_settings);
+  lv_obj_set_size(g_sleepSwitch, 60, 32);
+  lv_obj_align(g_sleepSwitch, LV_ALIGN_RIGHT_MID, -44, -6);
+  lv_obj_set_style_bg_color(g_sleepSwitch, lv_color_hex(C_PILL_OFF), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(g_sleepSwitch, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(g_sleepSwitch, lv_color_hex(C_TEXT), LV_PART_KNOB);
+  lv_obj_set_ext_click_area(g_sleepSwitch, 10);
+  lv_obj_set_state(g_sleepSwitch, LV_STATE_CHECKED, sleepEnabled);
+  lv_obj_add_event_cb(g_sleepSwitch, onSleepSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+  g_sleepHint = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(g_sleepHint, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(g_sleepHint, lv_color_hex(C_MUTED), 0);
+  lv_obj_align(g_sleepHint, LV_ALIGN_CENTER, 0, 26);
+  sleepHintText(sleepEnabled);
+  lv_obj_t* back = lv_label_create(g_settings);
+  lv_obj_set_style_text_font(back, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(back, lv_color_hex(C_MUTED), 0);
+  lv_label_set_text(back, "Swipe right to go back");
+  lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, -40);
+  lv_obj_set_hidden(g_settings, true);
 }
 
 void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
@@ -344,6 +442,10 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   g_haveLast = true;
   const bool live = s.link == LinkState::Live;
   const bool connected = live || s.link == LinkState::BoundElsewhere;
+
+  // The settings panel does not survive the screen turning off, or a prompt
+  // that needs an answer.
+  if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
 
   // Gesture bookkeeping
   gesture.tick(nowMs);

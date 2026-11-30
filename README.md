@@ -17,6 +17,8 @@ It shows:
 - input and output watts
 - AC output state, with a tap to switch it on or off
 
+A swipe left opens a settings panel.
+
 This is an unofficial project. It is not affiliated with or endorsed by Anker.
 The protocol is ported from [SolixBLE](https://github.com/flip-dots/SolixBLE);
 see [Credits](#credits).
@@ -29,10 +31,11 @@ see [Credits](#credits).
 - [First run and pairing](#first-run-and-pairing)
 - [The screen](#the-screen)
 - [AC output control](#ac-output-control)
+- [Settings panel](#settings-panel)
 - [Sleep](#sleep)
 - [Side button](#side-button)
 - [Troubleshooting](#troubleshooting)
-- [Settings you can change](#settings-you-can-change)
+- [Build-time settings](#build-time-settings)
 - [How it works](#how-it-works)
 - [Project layout](#project-layout)
 - [Credits](#credits)
@@ -142,6 +145,21 @@ closes on its own after 8 seconds if you do nothing.
 The pill shows "Sending..." until the S2000 reports the new state, or "No
 response" if it did not act within 5 seconds.
 
+## Settings panel
+
+Swipe left anywhere on the screen to slide the settings panel in. Swipe right
+to go back.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Sleep | On | When on, the screen turns off 30 seconds after the last interaction. When off, the screen stays on |
+
+The setting is saved and survives a power cycle. A factory reset puts it back
+to its default.
+
+The panel does not open over the AC confirm screen or the pairing prompt, and
+if the gauge goes to sleep with the panel open it wakes on the main screen.
+
 ## Sleep
 
 Thirty seconds after the last touch or button press the screen turns off and
@@ -154,7 +172,8 @@ as soon as the screen comes back.
 - Waking by touch can take up to a fifth of a second. The touch controller's
   interrupt line does not fire on this board, so the gauge checks for a touch
   every 200 ms while asleep.
-- It does not sleep while the pairing prompt or the AC confirm screen is up.
+- It does not sleep while the pairing prompt or the AC confirm screen is up,
+  or when Sleep is switched off in the [settings panel](#settings-panel).
 - With a computer attached over USB the gauge stays awake with the screen on.
   A charger does not count: the board cannot tell a charger from a battery, so
   it sleeps on either.
@@ -171,8 +190,8 @@ last run that slept: 1 wakes, screen off 105 s, chip in light sleep 97 s
 ## Side button
 
 - **Short press:** wakes the screen.
-- **Hold for 5 seconds:** factory reset. Clears the saved S2000 address and
-  pairing, then reboots.
+- **Hold for 5 seconds:** factory reset. Clears the saved S2000 address,
+  pairing and settings, then reboots.
 
 ## Troubleshooting
 
@@ -219,9 +238,10 @@ in hex), `LOG_ALL_ADVERTS` (every advertisement heard while scanning) and
 `DIAG_MODULE_QUERY` (asks the S2000's comms module for its firmware versions
 and pairing state).
 
-## Settings you can change
+## Build-time settings
 
-All in `src/config.hpp`.
+These are compiled in, unlike the on-screen [settings panel](#settings-panel).
+All are in `src/config.hpp`.
 
 | Setting | Default | What it does |
 |---|---|---|

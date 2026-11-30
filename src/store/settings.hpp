@@ -25,6 +25,13 @@ struct SleepStats {
   uint32_t chipSleptS = 0;  // of those, seconds the chip was actually in light sleep
   uint32_t wakes = 0;
 };
+// User setting from the on-screen settings panel: may the gauge sleep after
+// SLEEP_AFTER_MS without interaction? On unless the user has switched it off.
+// Kept apart from Settings so the UI task can save it without racing the link
+// task; a factory reset clears it along with everything else.
+bool loadSleepEnabled();
+void saveSleepEnabled(bool enabled);
+
 SleepStats loadSleepStats();
 void saveSleepStats(const SleepStats& s);
 

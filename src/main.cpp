@@ -73,6 +73,8 @@ ui::Snapshot g_snapshot;
 ui::AcGesture g_gesture;
 board::ButtonLogic g_button;
 board::SleepPolicy g_sleep;
+// The Sleep switch on the settings panel. Written by the UI task, read by the tick.
+volatile bool g_sleepEnabled = true;
 
 // ---- sleep / wake ------------------------------------------------------------
 // One task owns every transition so the screen, the tick rate and the link's
@@ -204,7 +206,7 @@ void onTick(void*) {
   xSemaphoreTake(g_snapMutex, portMAX_DELAY);
   const ble::LinkState link = g_snapshot.link;
   xSemaphoreGive(g_snapMutex);
-  bool inhibit = link == ble::LinkState::BindPrompt || g_gesture.state() != ui::AcUi::Idle;
+  bool inhibit = link == ble::LinkState::BindPrompt || g_gesture.state() != ui::AcUi::Idle || !g_sleepEnabled;
 #if STAY_AWAKE_ON_USB_HOST
   inhibit = inhibit || board::usbHostConnected();
 #endif
@@ -321,6 +323,9 @@ extern "C" void app_main() {
              static_cast<unsigned long>(prev.chipSleptS));
   }
 
+  g_sleepEnabled = store::loadSleepEnabled();
+  ESP_LOGI(TAG, "setting: sleep %s", g_sleepEnabled ? "on" : "off");
+
   board::boardInit();
   board::displayInit();
   board::touchInit();
@@ -328,7 +333,12 @@ extern "C" void app_main() {
     ui::ScreenCallbacks scb;
     scb.onTapRepair = [] { post(ble::Event::UserTapRepair); };
     scb.onAcToggle = [] { post(ble::Event::UserAcToggle); };
-    ui::screenCreate(g_gesture, std::move(scb));
+    scb.onSleepSetting = [](bool enabled) {
+      g_sleepEnabled = enabled;
+      store::saveSleepEnabled(enabled);
+      ESP_LOGI(TAG, "setting: sleep %s", enabled ? "on" : "off");
+    };
+    ui::screenCreate(g_gesture, std::move(scb), g_sleepEnabled);
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
     if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
