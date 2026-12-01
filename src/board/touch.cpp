@@ -1,4 +1,4 @@
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(BOARD_WAVESHARE_43)
 #include "board/touch.hpp"
 
 #include "esp_lcd_panel_io.h"

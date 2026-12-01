@@ -1,6 +1,38 @@
 #pragma once
 #include <cstdint>
 
+#ifdef BOARD_WAVESHARE_43
+// Board: Waveshare ESP32-S3-Touch-LCD-4.3 (ESP32-S3-WROOM-1, 800x480 RGB panel,
+// GT911 touch, CH422G I/O expander). No user button.
+namespace pins {
+constexpr int LCD_VSYNC = 3;
+constexpr int LCD_HSYNC = 46;
+constexpr int LCD_DE = 5;
+constexpr int LCD_PCLK = 7;
+// RGB565 data lines, least significant first: B3-B7, G2-G7, R3-R7.
+constexpr int LCD_DATA[16] = {14, 38, 18, 17, 10, 39, 0, 45, 48, 47, 21, 1, 2, 42, 41, 40};
+constexpr int TOUCH_SDA = 8;
+constexpr int TOUCH_SCL = 9;
+constexpr int TOUCH_INT = 4;
+// I/O expander outputs (bit numbers): touch reset, backlight enable, LCD
+// reset, SD card chip select, USB/CAN switch (low selects USB).
+constexpr int EX_TOUCH_RST = 1;
+constexpr int EX_BACKLIGHT = 2;
+constexpr int EX_LCD_RST = 3;
+constexpr int EX_SD_CS = 4;
+}  // namespace pins
+namespace panel {
+constexpr int H_RES = 800, V_RES = 480;
+// The gauge is drawn 240x240, as on the round board, and shown in the middle
+// of the screen. This panel's pixels are about 6% wider than they are tall
+// (800x480 on 16:9 glass), so it is stretched to 254 rows to keep the ring
+// round.
+constexpr int GAUGE = 240;
+constexpr int GAUGE_ROWS = 254;
+constexpr int GAUGE_X = (H_RES - GAUGE) / 2;
+constexpr int GAUGE_Y = (V_RES - GAUGE_ROWS) / 2;
+}  // namespace panel
+#else
 // Board: JCZN ESP32-2424S012 (ESP32-C3-MINI-1U, GC9A01 240x240, CST816D touch)
 namespace pins {
 constexpr int LCD_SCLK = 6;
@@ -16,6 +48,7 @@ constexpr int TOUCH_RST = 1;
 constexpr int BUTTON = 9;
 constexpr uint8_t TOUCH_I2C_ADDR = 0x15;
 }  // namespace pins
+#endif
 
 // Timeouts (milliseconds unless stated)
 namespace timing {

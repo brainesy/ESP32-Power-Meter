@@ -1,0 +1,20 @@
+# Waveshare ESP32-S3-Touch-LCD-4.3. Loaded after sdkconfig.defaults.
+
+# 8 MB octal PSRAM holds the 800x480 frame buffer.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+# Run code from PSRAM so the picture does not shift when flash is written
+# (saving settings) while the panel is being refreshed.
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# RGB panel: keep refreshing during flash writes and resynchronise each frame.
+CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+
+# The RGB panel needs a continuous pixel clock, so no light sleep on this
+# board: "sleep" only turns the backlight off.
+CONFIG_PM_ENABLE=n
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=n

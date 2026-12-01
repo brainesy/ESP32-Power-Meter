@@ -3,3 +3,4 @@ dependencies:
   lvgl/lvgl: "^9.2"
   espressif/esp_lcd_gc9a01: "^2.0"
   espressif/esp_lcd_touch_cst816s: "^1.0"
+  espressif/esp_lcd_touch_gt911: "^1.1"

@@ -1,5 +1,5 @@
-# Target
-CONFIG_IDF_TARGET="esp32c3"
+# The target chip comes from the board in platformio.ini. Settings for one
+# chip only go in sdkconfig.defaults.<chip>.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
