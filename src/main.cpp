@@ -270,8 +270,11 @@ void linkTask(void*) {
     }
     publishSnapshot(fsm);
     if (ev->kind == ble::Event::Tick && fsm.state() == ble::LinkState::Live) {
+      // Not on the first tick: a flash write just as the gauge appears makes
+      // the larger screen stutter.
       static uint32_t lastSavedUnix = 0;
       const uint32_t now = unixNow();
+      if (lastSavedUnix == 0) lastSavedUnix = now;
       if (now - lastSavedUnix >= 300) {  // every 5 minutes while live
         lastSavedUnix = now;
         g_settings.lastUnix = now;

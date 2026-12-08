@@ -21,13 +21,22 @@ static void test_format_watts() {
   TEST_ASSERT_EQUAL_STRING("-- W", formatWatts(std::nullopt).c_str());
 }
 
-static void test_ring_color_thresholds() {
-  TEST_ASSERT_TRUE(ringColor(100, true) == RingColor::Green);
-  TEST_ASSERT_TRUE(ringColor(20, true) == RingColor::Green);
-  TEST_ASSERT_TRUE(ringColor(19, true) == RingColor::Amber);
-  TEST_ASSERT_TRUE(ringColor(10, true) == RingColor::Amber);
-  TEST_ASSERT_TRUE(ringColor(9, true) == RingColor::Red);
-  TEST_ASSERT_TRUE(ringColor(50, false) == RingColor::Grey);
+static void test_ring_color_follows_net_power() {
+  std::optional<solix::Telemetry> t = solix::Telemetry{};
+  TEST_ASSERT_TRUE(ringColor(t, true) == RingColor::Blue);  // nothing in or out
+  t->acInW = 100;
+  t->solarInW = 20;
+  t->powerOutW = 50;
+  TEST_ASSERT_TRUE(ringColor(t, true) == RingColor::Green);  // 120 in, 50 out
+  t->powerOutW = 120;
+  TEST_ASSERT_TRUE(ringColor(t, true) == RingColor::Blue);  // balanced
+  t->powerOutW = 121;
+  TEST_ASSERT_TRUE(ringColor(t, true) == RingColor::Amber);
+  t->acInW = 0;
+  t->solarInW = 0;
+  t->powerOutW = 3;
+  TEST_ASSERT_TRUE(ringColor(t, true) == RingColor::Amber);
+  TEST_ASSERT_TRUE(ringColor(t, false) == RingColor::Grey);  // not connected
   TEST_ASSERT_TRUE(ringColor(std::nullopt, true) == RingColor::Grey);
 }
 
@@ -68,26 +77,27 @@ static void test_ac_pill_text() {
   TEST_ASSERT_EQUAL_STRING("No response", acPillText(true, AcCmdState::NoResponse).c_str());
 }
 
-static void test_power_flowing_needs_a_known_non_zero_wattage() {
+static void test_time_remaining_needs_a_time_and_a_direction() {
   solix::Telemetry t;
-  TEST_ASSERT_FALSE(powerFlowing(t));  // nothing reported yet
-  t.acInW = 0;
-  t.solarInW = 0;
-  TEST_ASSERT_FALSE(powerFlowing(t));  // output still unknown
-  t.powerOutW = 0;
-  TEST_ASSERT_FALSE(powerFlowing(t));
-  t.powerOutW = 3;
-  TEST_ASSERT_TRUE(powerFlowing(t));
-  t.powerOutW = 0;
-  t.solarInW = 12;
-  TEST_ASSERT_TRUE(powerFlowing(t));
+  TEST_ASSERT_FALSE(hasTimeRemaining(t));  // nothing reported yet
+  t.timeRemainingTenths = 41;
+  t.charging = ChargingStatus::Idle;
+  TEST_ASSERT_FALSE(hasTimeRemaining(t));  // pass-through: in equals out
+  t.charging = ChargingStatus::Discharging;
+  TEST_ASSERT_TRUE(hasTimeRemaining(t));
+  t.charging = ChargingStatus::Charging;
+  TEST_ASSERT_TRUE(hasTimeRemaining(t));
+  t.timeRemainingTenths = 0;
+  TEST_ASSERT_FALSE(hasTimeRemaining(t));
+  // Whenever it is false the time line would read "--", and never otherwise.
+  TEST_ASSERT_EQUAL_STRING("--", formatTimeRemaining(t.timeRemainingTenths, t.charging).c_str());
 }
 
 void run_format_tests() {
-  RUN_TEST(test_power_flowing_needs_a_known_non_zero_wattage);
+  RUN_TEST(test_time_remaining_needs_a_time_and_a_direction);
   RUN_TEST(test_format_time_cases);
   RUN_TEST(test_format_watts);
-  RUN_TEST(test_ring_color_thresholds);
+  RUN_TEST(test_ring_color_follows_net_power);
   RUN_TEST(test_status_lines);
   RUN_TEST(test_connecting_text_follows_link_progress);
   RUN_TEST(test_no_connecting_screen_when_live_or_user_needed);

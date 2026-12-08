@@ -9,7 +9,7 @@ using ble::LinkState;
 using solix::ChargingStatus;
 
 std::string formatTimeRemaining(std::optional<uint16_t> tenths, ChargingStatus status) {
-  if (!tenths || *tenths == 0) return "--";
+  if (!tenths || *tenths == 0) return "--";  // keep in step with hasTimeRemaining()
   if (status != ChargingStatus::Discharging && status != ChargingStatus::Charging) return "--";
   const unsigned minutes = *tenths * 6u;
   char buf[32];
@@ -22,15 +22,17 @@ std::string formatWatts(std::optional<uint16_t> watts) {
   return std::to_string(*watts) + " W";
 }
 
-RingColor ringColor(std::optional<uint8_t> soc, bool connected) {
-  if (!connected || !soc) return RingColor::Grey;
-  if (*soc >= 20) return RingColor::Green;
-  if (*soc >= 10) return RingColor::Amber;
-  return RingColor::Red;
+RingColor ringColor(const std::optional<solix::Telemetry>& t, bool connected) {
+  if (!connected || !t) return RingColor::Grey;
+  const int net = static_cast<int>(t->inputW().value_or(0)) - static_cast<int>(t->outputW().value_or(0));
+  if (net > 0) return RingColor::Green;
+  if (net < 0) return RingColor::Amber;
+  return RingColor::Blue;
 }
 
-bool powerFlowing(const solix::Telemetry& t) {
-  return t.inputW().value_or(0) > 0 || t.outputW().value_or(0) > 0;
+bool hasTimeRemaining(const solix::Telemetry& t) {
+  if (!t.timeRemainingTenths || *t.timeRemainingTenths == 0) return false;
+  return t.charging == ChargingStatus::Discharging || t.charging == ChargingStatus::Charging;
 }
 
 std::string connectingText(LinkState s) {

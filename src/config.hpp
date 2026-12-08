@@ -21,16 +21,15 @@ constexpr int EX_BACKLIGHT = 2;
 constexpr int EX_LCD_RST = 3;
 constexpr int EX_SD_CS = 4;
 }  // namespace pins
+// The gauge layout is written for the 240x240 round panel. Here it is drawn at
+// twice the size (480x480) to fill the height of the screen.
+#define UI_SCALE 2
 namespace panel {
 constexpr int H_RES = 800, V_RES = 480;
-// The gauge is drawn 240x240, as on the round board, and shown in the middle
-// of the screen. This panel's pixels are about 6% wider than they are tall
-// (800x480 on 16:9 glass), so it is stretched to 254 rows to keep the ring
-// round.
-constexpr int GAUGE = 240;
-constexpr int GAUGE_ROWS = 254;
-constexpr int GAUGE_X = (H_RES - GAUGE) / 2;
-constexpr int GAUGE_Y = (V_RES - GAUGE_ROWS) / 2;
+// This panel's pixels are about 6% wider than they are tall (800x480 on 16:9
+// glass). LVGL draws on a canvas of square pixels, 846x480, which is squeezed
+// into the panel's 800 columns so that circles stay round.
+constexpr int UI_W = 846, UI_H = 480;
 }  // namespace panel
 #else
 // Board: JCZN ESP32-2424S012 (ESP32-C3-MINI-1U, GC9A01 240x240, CST816D touch)
@@ -48,6 +47,7 @@ constexpr int TOUCH_RST = 1;
 constexpr int BUTTON = 9;
 constexpr uint8_t TOUCH_I2C_ADDR = 0x15;
 }  // namespace pins
+#define UI_SCALE 1
 #endif
 
 // Timeouts (milliseconds unless stated)
@@ -71,9 +71,9 @@ constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 8'000;
 constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
 // The screen starts without the time line and with the percentage lowered. It
-// switches to the full layout as soon as any power flows, and back once the
-// S2000 has reported 0 W in and out for this long (so a load that dips to zero
-// does not make it jump about).
+// switches to the full layout as soon as there is a time remaining to show
+// (the battery is charging or discharging), and back once there has been none
+// for this long (so a load that dips to zero does not make it jump about).
 constexpr uint32_t IDLE_VIEW_AFTER_MS = 3'000;
 // Sleep: this long after the last touch or button press the screen turns off
 // and the chip is allowed into light sleep. The Bluetooth link is kept.

@@ -9,12 +9,24 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Drawing 480x480 in software needs the compiler optimising for speed.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# RGB panel: keep refreshing during flash writes and resynchronise each frame.
+# The panel is refreshed by copying the frame buffer out of PSRAM through the
+# data cache, about 32 MB/s. A bigger cache with longer lines roughly doubles
+# how fast that copy runs, so drawing no longer starves it (which shows as
+# the picture jumping about).
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# RGB panel: keep refreshing during flash writes. (Restarting the pixel
+# stream on every frame, LCD_RGB_RESTART_IN_VSYNC, shifts the picture up by a
+# few rows on this board, so it is left off; the driver still restarts when
+# it detects that it has fallen behind.)
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
-CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
 
-# The RGB panel needs a continuous pixel clock, so no light sleep on this
-# board: "sleep" only turns the backlight off.
-CONFIG_PM_ENABLE=n
-CONFIG_FREERTOS_USE_TICKLESS_IDLE=n
+# The layout is drawn at twice the size on this board.
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_40=y
+CONFIG_LV_MEM_SIZE=98304

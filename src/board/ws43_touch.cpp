@@ -23,14 +23,12 @@ bool readPoint(uint16_t& x, uint16_t& y) {
   esp_lcd_touch_point_data_t pt = {};
   uint8_t n = 0;
   if (esp_lcd_touch_get_data(g_tp, &pt, &n, 1) != ESP_OK || n == 0) return false;
-  // Screen position to position on the 240x240 gauge in the middle (which is
-  // stretched vertically). Touches outside it land on its nearest edge, so a
-  // swipe works anywhere on the screen.
-  int gx = static_cast<int>(pt.x) - panel::GAUGE_X;
-  int gy = (static_cast<int>(pt.y) - panel::GAUGE_Y) * panel::GAUGE / panel::GAUGE_ROWS;
-  const int max = panel::GAUGE - 1;
-  x = static_cast<uint16_t>(gx < 0 ? 0 : gx > max ? max : gx);
-  y = static_cast<uint16_t>(gy < 0 ? 0 : gy > max ? max : gy);
+  // Panel position to position on LVGL's canvas, which is wider than the
+  // panel (see panel:: in config.hpp).
+  const int gx = static_cast<int>(pt.x) * panel::UI_W / panel::H_RES;
+  const int gy = static_cast<int>(pt.y);
+  x = static_cast<uint16_t>(gx > panel::UI_W - 1 ? panel::UI_W - 1 : gx);
+  y = static_cast<uint16_t>(gy > panel::UI_H - 1 ? panel::UI_H - 1 : gy);
   return true;
 }
 
