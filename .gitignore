@@ -9,3 +9,4 @@ sdkconfig.waveshare43
 .vscode/
 *.iml
 .superpowers/
+src/local_config.hpp

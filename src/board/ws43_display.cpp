@@ -38,7 +38,7 @@ using panel::H_RES;
 using panel::UI_H;
 using panel::UI_W;
 using panel::V_RES;
-constexpr int BUF_LINES = 27;
+constexpr int BUF_LINES = 18;  // 30 KB of internal RAM
 constexpr size_t BUF_BYTES = UI_W * BUF_LINES * 2;
 // Panel columns where each zone starts; the gauge is the middle 454 columns.
 constexpr int ZONES = 3;

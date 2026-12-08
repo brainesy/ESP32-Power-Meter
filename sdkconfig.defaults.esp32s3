@@ -29,4 +29,24 @@ CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_40=y
-CONFIG_LV_MEM_SIZE=98304
+# LVGL takes its memory from the system heap as it needs it (large blocks
+# come from PSRAM) rather than reserving a fixed pool of internal RAM, which
+# is short with Bluetooth, Wi-Fi and the display all running.
+CONFIG_LV_USE_CLIB_MALLOC=y
+
+# Wi-Fi, used briefly now and then to fetch the time of day. Its buffers go in
+# PSRAM where possible; internal RAM is short with Bluetooth and the display.
+CONFIG_ESP_WIFI_ENABLED=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+# Bluetooth host memory from PSRAM too.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y

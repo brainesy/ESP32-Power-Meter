@@ -2,11 +2,13 @@
 #include "ui/screen.hpp"
 
 #include <cmath>
+#include <ctime>
 #include <string>
 
 #include "lvgl.h"
 
 #include "config.hpp"
+#include "net/clock_sync.hpp"
 #include "ui/format.hpp"
 
 #if UI_SCALE == 2
@@ -62,7 +64,7 @@ lv_obj_t *g_confirm, *g_confirmQ, *g_btnYes, *g_btnCancel;
 bool g_awaitSending = false;
 uint32_t g_requestMs = 0;
 
-std::string g_cache[8];
+std::string g_cache[9];
 
 void setText(lv_obj_t* lbl, int slot, const std::string& text) {
   if (g_cache[slot] == text) return;
@@ -140,6 +142,7 @@ void connAnimate(bool run) {
 // in the top right corner shows it at once, and turns into a cross to close it.
 lv_obj_t *g_settings, *g_sleepSwitch, *g_sleepHint;
 lv_obj_t *g_cogIcon = nullptr, *g_crossIcon = nullptr;  // null on the round panel
+lv_obj_t* g_lblClock = nullptr;  // time of day, top left; null on the round panel
 bool g_settingsOpen = false;
 constexpr int SETTINGS_SLIDE_MS = 220;
 
@@ -568,6 +571,14 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
     lv_obj_set_scrollable(btn, false);
     lv_obj_set_clickable(btn, true);
     lv_obj_add_event_cb(btn, onSettingsButton, LV_EVENT_CLICKED, nullptr);
+    // Time of day in the opposite corner, level with the cog. Empty until
+    // the time is known.
+    g_lblClock = lv_label_create(screen);
+    lv_obj_set_style_text_font(g_lblClock, F12, 0);
+    lv_obj_set_style_text_color(g_lblClock, lv_color_hex(C_MUTED), 0);
+    lv_label_set_text(g_lblClock, "");
+    lv_obj_align(g_lblClock, LV_ALIGN_TOP_LEFT, K * 12, K * 17);
+
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
@@ -583,6 +594,16 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   // The settings panel does not survive the screen turning off, or a prompt
   // that needs an answer.
   if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
+
+  if (g_lblClock && net::clockValid()) {
+    const time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char buf[16];
+    const int h = tm.tm_hour % 12 == 0 ? 12 : tm.tm_hour % 12;
+    snprintf(buf, sizeof(buf), "%d:%02d %s", h, tm.tm_min, tm.tm_hour < 12 ? "am" : "pm");
+    setText(g_lblClock, 8, buf);
+  }
 
   // Gesture bookkeeping
   gesture.tick(nowMs);
