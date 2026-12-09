@@ -8,7 +8,7 @@
 #include "lvgl.h"
 
 #include "config.hpp"
-#include "net/clock_sync.hpp"
+#include "clock.hpp"
 #include "ui/format.hpp"
 
 #if UI_SCALE == 2
@@ -53,7 +53,7 @@ ScreenCallbacks g_cb;
 Snapshot g_last;
 bool g_haveLast = false;
 
-lv_obj_t *g_arc, *g_dot, *g_lblBattery, *g_lblSoc, *g_lblPct, *g_lblTime;
+lv_obj_t *g_arc, *g_lblSoc, *g_lblPct, *g_lblTime;
 lv_obj_t *g_lblInVal, *g_lblOutVal, *g_lblInHdr, *g_lblOutHdr;
 lv_obj_t *g_pill, *g_pillLbl;
 lv_obj_t *g_bindOverlay, *g_bindDot;
@@ -64,7 +64,7 @@ lv_obj_t *g_confirm, *g_confirmQ, *g_btnYes, *g_btnCancel;
 bool g_awaitSending = false;
 uint32_t g_requestMs = 0;
 
-std::string g_cache[9];
+std::string g_cache[10];
 
 void setText(lv_obj_t* lbl, int slot, const std::string& text) {
   if (g_cache[slot] == text) return;
@@ -80,7 +80,7 @@ bool changed(T& slot, T value) {
   slot = value;
   return true;
 }
-uint32_t g_arcColor = 0xffffffffu, g_dotColor = 0, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
+uint32_t g_arcColor = 0xffffffffu, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
 int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
 uint32_t g_timeColor = 0;
 bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
@@ -89,9 +89,7 @@ bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
 // between the top of the ring and IN/OUT. This is the layout a connection
 // starts in; it changes once the battery is charging or discharging.
 int g_idleView = -1;
-bool g_flowSeen = false;  // since the link last went live
-uint32_t g_lastFlowMs = 0;
-constexpr int BATTERY_Y = 30, SOC_Y = 44, IDLE_SHIFT_Y = 24;
+constexpr int SOC_Y = 44, IDLE_SHIFT_Y = 24;
 
 // Connecting screen: two ripple rings spreading from a pulsing Bluetooth icon.
 lv_obj_t *g_connOverlay, *g_connIcon, *g_connText, *g_connHint;
@@ -142,6 +140,8 @@ void connAnimate(bool run) {
 // in the top right corner shows it at once, and turns into a cross to close it.
 lv_obj_t *g_settings, *g_sleepSwitch, *g_sleepHint;
 lv_obj_t *g_cogIcon = nullptr, *g_crossIcon = nullptr;  // null on the round panel
+lv_obj_t* g_tempBox = nullptr;   // S2000 temperature, bottom right; null on the round panel
+lv_obj_t* g_lblTemp = nullptr;
 lv_obj_t* g_lblClock = nullptr;  // time of day, top left; null on the round panel
 bool g_settingsOpen = false;
 constexpr int SETTINGS_SLIDE_MS = 220;
@@ -236,6 +236,30 @@ lv_obj_t* makeStroke(lv_obj_t* parent, const lv_point_precise_t* pts, uint32_t n
   lv_obj_set_style_line_rounded(l, true, 0);
   lv_obj_set_style_line_color(l, lv_color_hex(C_MUTED), 0);
   return l;
+}
+
+// A thermometer: an outlined stem with a filled bulb at the bottom. Sizes are
+// in real pixels and suit the small text beside it.
+lv_obj_t* makeThermometer(lv_obj_t* parent) {
+  lv_obj_t* box = lv_obj_create(parent);
+  lv_obj_remove_style_all(box);
+  lv_obj_set_size(box, K * 6, K * 13);
+  lv_obj_set_clickable(box, false);
+  lv_obj_t* stem = lv_obj_create(box);
+  lv_obj_remove_style_all(stem);
+  lv_obj_set_size(stem, K * 4, K * 10);
+  lv_obj_align(stem, LV_ALIGN_TOP_MID, 0, 0);
+  lv_obj_set_style_radius(stem, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_border_width(stem, K, 0);
+  lv_obj_set_style_border_color(stem, lv_color_hex(C_MUTED), 0);
+  lv_obj_t* bulb = lv_obj_create(box);
+  lv_obj_remove_style_all(bulb);
+  lv_obj_set_size(bulb, K * 6, K * 6);
+  lv_obj_align(bulb, LV_ALIGN_BOTTOM_MID, 0, 0);
+  lv_obj_set_style_radius(bulb, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_opa(bulb, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(bulb, lv_color_hex(C_MUTED), 0);
+  return box;
 }
 
 lv_obj_t* makeCog(lv_obj_t* parent) {
@@ -379,18 +403,6 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
   lv_obj_set_style_arc_rounded(g_arc, true, LV_PART_INDICATOR);
   lv_obj_set_style_arc_color(g_arc, lv_color_hex(C_PANEL), LV_PART_MAIN);
   lv_obj_set_style_arc_color(g_arc, lv_color_hex(C_GREY), LV_PART_INDICATOR);
-
-  // Bluetooth status dot
-  g_dot = lv_obj_create(scr);
-  lv_obj_set_size(g_dot, K * 8, K * 8);
-  lv_obj_set_style_radius(g_dot, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_border_width(g_dot, 0, 0);
-  lv_obj_set_style_bg_color(g_dot, lv_color_hex(C_GREY), 0);
-  lv_obj_align(g_dot, LV_ALIGN_TOP_MID, 0, K * 22);
-  lv_obj_set_clickable(g_dot, false);
-
-  g_lblBattery = makeLabel(scr, F12, C_MUTED, BATTERY_Y);
-  lv_label_set_text(g_lblBattery, "BATTERY");
 
   g_lblSoc = makeLabel(scr, F48, C_TEXT, 44);
   lv_label_set_text(g_lblSoc, "--");
@@ -579,6 +591,23 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
     lv_label_set_text(g_lblClock, "");
     lv_obj_align(g_lblClock, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
 
+    // The S2000's temperature in the bottom right corner, with a thermometer.
+    // Hidden until there is a reading.
+    g_tempBox = lv_obj_create(screen);
+    lv_obj_remove_style_all(g_tempBox);
+    lv_obj_set_size(g_tempBox, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(g_tempBox, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(g_tempBox, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(g_tempBox, K * 4, 0);
+    lv_obj_align(g_tempBox, LV_ALIGN_BOTTOM_RIGHT, K * -12, K * -11);
+    lv_obj_set_clickable(g_tempBox, false);
+    makeThermometer(g_tempBox);
+    g_lblTemp = lv_label_create(g_tempBox);
+    lv_obj_set_style_text_font(g_lblTemp, F12, 0);
+    lv_obj_set_style_text_color(g_lblTemp, lv_color_hex(C_MUTED), 0);
+    lv_label_set_text(g_lblTemp, "");
+    lv_obj_set_hidden(g_tempBox, true);
+
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
@@ -595,7 +624,17 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   // that needs an answer.
   if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
 
-  if (g_lblClock && net::clockValid()) {
+  if (g_tempBox) {
+    const bool show = connected && s.t && s.t->temperatureC;
+    if (show) {
+      char buf[12];
+      snprintf(buf, sizeof(buf), "%d\xc2\xb0""C", static_cast<int>(*s.t->temperatureC));
+      setText(g_lblTemp, 9, buf);
+    }
+    lv_obj_set_hidden(g_tempBox, !show);
+  }
+
+  if (g_lblClock && wallclock::valid()) {
     const time_t now = time(nullptr);
     struct tm tm;
     localtime_r(&now, &tm);
@@ -626,28 +665,13 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   const RingColor rc = ringColor(s.t, live);
   if (changed(g_arcColor, static_cast<uint32_t>(rc))) lv_obj_set_style_arc_color(g_arc, ringLv(rc), LV_PART_INDICATOR);
 
-  // Bluetooth dot
-  uint32_t dot = C_GREY;
-  if (live) dot = C_BLUE;
-  else if (s.link == LinkState::BoundElsewhere) dot = C_AMBER;
-  else if (s.link == LinkState::BindPrompt) dot = (nowMs / 500) % 2 ? C_BLUE : C_BG;
-  setBg(g_dot, g_dotColor, dot);
-
   // With nothing flowing, or as much coming in as going out, there is no time
-  // remaining ("--"): hide that line and move the percentage down into the
+  // remaining: hide that line and move the percentage down into the
   // space it leaves.
-  if (!live) {
-    g_flowSeen = false;
-  } else if (s.t && hasTimeRemaining(*s.t)) {
-    g_flowSeen = true;
-    g_lastFlowMs = nowMs;
-  }
-  const bool recentFlow = g_flowSeen && nowMs - g_lastFlowMs < timing::IDLE_VIEW_AFTER_MS;
-  const bool idleView = live && !recentFlow;
+  const bool idleView = live && !(s.t && hasTimeRemaining(*s.t));
   if (changed(g_idleView, idleView ? 1 : 0)) {
     const int dy = idleView ? IDLE_SHIFT_Y : 0;
     lv_obj_set_hidden(g_lblTime, idleView);
-    lv_obj_align(g_lblBattery, LV_ALIGN_TOP_MID, 0, K * (BATTERY_Y + dy));
     lv_obj_align(g_lblSoc, LV_ALIGN_TOP_MID, K * -8, K * (SOC_Y + dy));
   }
 
@@ -656,11 +680,14 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   lv_obj_align_to(g_lblPct, g_lblSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 2, K * -8);
   std::string line = statusLine(s.link);
   const bool showTime = line.empty() && s.t;
-  if (showTime) line = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
   // Time remaining is shown large; status messages are longer and stay small.
   // Green = time to full (charging), amber = time to empty, like IN and OUT.
+  // With no time to show the line is left empty, never a placeholder.
   uint32_t timeColor = C_MUTED;
-  if (showTime) timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_AMBER;
+  if (showTime) {
+    line = hasTimeRemaining(*s.t) ? formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging) : "";
+    timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_AMBER;
+  }
   if (changed(g_timeBig, showTime ? 1 : 0)) {
     lv_obj_set_style_text_font(g_lblTime, showTime ? F26 : F12, 0);
     lv_obj_set_style_pad_ver(g_lblTime, K * (showTime ? 2 : 6), 0);
@@ -693,7 +720,7 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
     setText(g_connHint, 7, s.link == LinkState::Off ? "still looking" : "");
   }
   setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
-  if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, dot);
+  if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, (nowMs / 500) % 2 ? C_BLUE : C_BG);  // blinks
   if (gesture.state() == AcUi::Confirm) setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");
   setHidden(g_confirm, g_confirmHidden, gesture.state() != AcUi::Confirm);
   (void)connected;

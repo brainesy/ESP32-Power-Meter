@@ -70,11 +70,6 @@ constexpr uint32_t NEGO_TOTAL_TIMEOUT_MS = 90'000;
 constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 8'000;
 constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
-// The screen starts without the time line and with the percentage lowered. It
-// switches to the full layout as soon as there is a time remaining to show
-// (the battery is charging or discharging), and back once there has been none
-// for this long (so a load that dips to zero does not make it jump about).
-constexpr uint32_t IDLE_VIEW_AFTER_MS = 3'000;
 // Sleep: this long after the last touch or button press the screen turns off
 // and the chip is allowed into light sleep. The Bluetooth link is kept.
 constexpr uint32_t SLEEP_AFTER_MS = 30'000;

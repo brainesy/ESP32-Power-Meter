@@ -18,7 +18,6 @@
 #include "board/touch.hpp"
 #include "ble/link_fsm.hpp"
 #include "config.hpp"
-#include "net/clock_sync.hpp"
 #include "solix/bytes.hpp"
 #include "solix/crypto_mbedtls.hpp"
 #include "store/epoch.hpp"
@@ -377,5 +376,4 @@ extern "C" void app_main() {
   board::powerInit(onWakeIsr);
   ESP_ERROR_CHECK(esp_timer_create(&targs, &g_tickTimer));
   ESP_ERROR_CHECK(esp_timer_start_periodic(g_tickTimer, timing::LINK_TICK_MS * 1000));
-  net::clockSyncStart();
 }

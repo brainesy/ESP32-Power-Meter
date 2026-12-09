@@ -1,14 +1,18 @@
 # Solix S2000 Bluetooth Gauge
 
-A round desk gauge for the Anker Solix S2000 power station. It runs on a small
-[ESP32-C3 board](https://www.aliexpress.com/item/1005008617133459.html) with a 1.28" round touch display and talks to the S2000 directly
-over Bluetooth Low Energy.
+A desk gauge for the Anker Solix S2000 power station. It talks to the S2000
+directly over Bluetooth Low Energy and runs on either of two boards:
+
+- a small [ESP32-C3 board](https://www.aliexpress.com/item/1005008617133459.html)
+  with a 1.28" round touch display
+- the Waveshare ESP32-S3-Touch-LCD-4.3, with a 4.3" 800×480 touch display,
+  which also shows the time of day and the S2000's temperature
 
 <p align="center">
   <img src="docs/images/gauge-screen.png" width="256" alt="The gauge screen: a green battery ring at 72%, 4h 06m remaining, 0 W in, 318 W out, and the AC pill showing AC ON">
 </p>
 
-<p align="center"><em>A rendering of the screen drawn from the firmware's layout, with example values.</em></p>
+<p align="center"><em>A rendering of the round screen drawn from the firmware's layout, with example values.</em></p>
 
 It shows:
 
@@ -17,7 +21,8 @@ It shows:
 - input and output watts
 - AC output state, with a tap to switch it on or off
 
-A swipe left opens a settings panel.
+A settings panel is a swipe left away on the round board, or behind the cog
+on the Waveshare board.
 
 This is an unofficial project. It is not affiliated with or endorsed by Anker.
 The protocol is ported from [SolixBLE](https://github.com/flip-dots/SolixBLE);
@@ -30,6 +35,8 @@ see [Credits](#credits).
 - [Build and flash](#build-and-flash)
 - [First run and pairing](#first-run-and-pairing)
 - [The screen](#the-screen)
+- [The Waveshare board](#the-waveshare-board)
+- [Clock from an iPhone](#clock-from-an-iphone)
 - [AC output control](#ac-output-control)
 - [Settings panel](#settings-panel)
 - [Sleep](#sleep)
@@ -51,6 +58,18 @@ see [Credits](#credits).
 | Touch | CST816D, I2C address 0x15: SDA 4, SCL 5, INT 0, RST 1 |
 | Button | GPIO 9 (side button, active low) |
 | Power | 5 V USB-C |
+
+The second board:
+
+| Part | Detail |
+|---|---|
+| Board | Waveshare ESP32-S3-Touch-LCD-4.3 (the plain version, without a clock chip) |
+| MCU | ESP32-S3-WROOM-1, 16 MB flash, 8 MB PSRAM |
+| Display | 800×480 RGB panel, 16 data lines, backlight on or off only |
+| Touch | GT911, I2C address 0x5D: SDA 8, SCL 9, INT 4 |
+| I/O expander | CH422G on the same I2C bus: touch reset, backlight, LCD reset |
+| Button | None |
+| Power | 5 V USB-C. Flash and monitor through the port marked UART |
 
 Tested against an S2000 (Anker model AS220) with comms module firmware
 v0.3.3.0 and MCU firmware v1.0.3.7.
@@ -80,6 +99,12 @@ Build, flash and open the serial monitor:
 pio run -e esp32c3 -t upload -t monitor
 ```
 
+For the Waveshare board, use the `waveshare43` environment:
+
+```bash
+pio run -e waveshare43 -t upload -t monitor
+```
+
 The first build downloads ESP-IDF and the LVGL and display components, and
 takes several minutes.
 
@@ -92,12 +117,17 @@ pio test -e native
 
 Two things to know when changing the build:
 
-- After editing `sdkconfig.defaults`, delete `sdkconfig.esp32c3` so the
-  defaults are applied again.
-- Opening the serial port resets the board.
+- After editing `sdkconfig.defaults`, delete `sdkconfig.esp32c3` and
+  `sdkconfig.waveshare43` so the defaults are applied again. Settings for the
+  Waveshare board alone are in `sdkconfig.defaults.esp32s3`.
+- Opening the serial port resets the round board.
 
-Last measured build: 72,692 bytes of static RAM and 1,242,264 bytes of flash
-(39.5% of the app partition).
+Last measured builds:
+
+| Board | Static RAM | Flash | Share of app partition |
+|---|---|---|---|
+| Round (`esp32c3`) | 73,212 bytes | 1,255,240 bytes | 39.9% |
+| Waveshare (`waveshare43`) | 36,336 bytes | 1,386,907 bytes | 44.1% |
 
 ## First run and pairing
 
@@ -120,22 +150,76 @@ power button again.
 
 | Element | Meaning |
 |---|---|
-| Outer ring | Battery level. Green at 20% and above, amber from 10% to 19%, red below 10%, grey when not live |
-| Dot at top | Blue: live. Amber: paired to another client. Blinking: waiting for the button press |
+| Outer ring | Battery level. Its colour shows which way power is going: green when more is coming in than going out, amber when more is going out, blue when the two are equal, grey when not live |
 | Big number | Battery percentage |
-| Line under it | Time remaining in large type: white for time to empty, green for time to full. Also used for a status that needs you, such as "Didn't pair. Tap to retry." |
+| Line under it | Time remaining in large type: amber for time to empty, green for time to full. Also used for a status that needs you, such as "Didn't pair. Tap to retry." |
 | IN / OUT | Total input watts (AC plus solar) and total output watts |
 | AC pill | AC output state. Green when on. Tap it to switch |
 
-**With no power flowing** in or out there is no time remaining to show. That
-line is hidden and the percentage sits lower, in the gap. This is how the
-screen starts. The line appears, and the percentage moves up, as soon as any
-power flows. They go back after 3 seconds at 0 W.
+**When the battery is neither charging nor discharging** there is no time
+remaining to show. That covers no power flowing at all, and pass-through,
+where the input matches the output. The line is hidden and the percentage sits
+lower, in the gap. This is how the screen starts. The line appears, and the
+percentage moves up, as soon as the battery starts to charge or discharge,
+and they go back as soon as it stops.
 
 **While connecting** (at start-up, or after the link drops) the gauge shows
 ripple rings around a Bluetooth icon, with a caption that follows progress:
 "Searching for S2000", "Connecting", "Securing link", "Getting data", and
 "S2000 not found" after two minutes of searching.
+
+## The Waveshare board
+
+The gauge is the same, drawn at twice the size in the middle of the screen.
+The differences:
+
+- **Settings:** tap the cog in the top right corner to show the settings, and
+  the cross in the same place to close them. There is no swipe.
+- **Clock:** the time of day is in the top left corner once an iPhone has
+  supplied it. See [Clock from an iPhone](#clock-from-an-iphone).
+- **Temperature:** the S2000's temperature is in the bottom right corner, in
+  °C, while the gauge is live.
+- **No button:** touch is the only way to wake the screen, and there is no
+  factory reset.
+- **Sleep:** the screen is switched off completely while asleep, and comes
+  back about a fifth of a second after a touch.
+
+## Clock from an iPhone
+
+The Waveshare board has no clock chip, so it gets the time from a paired
+iPhone over Bluetooth and counts from there. The round board has no clock.
+
+To pair:
+
+1. Restart the gauge. An unpaired gauge can be found for five minutes after
+   it starts.
+2. On the iPhone, open Settings > Bluetooth and wait for **Solix Gauge** under
+   Other Devices.
+3. Tap it and accept the pairing request. The time appears a few seconds
+   later.
+
+After that it looks after itself:
+
+- At start-up and once an hour the gauge advertises for up to a minute. A
+  paired phone in range connects within a few seconds, the gauge reads the
+  time and hangs up.
+- If the phone is not in range, the gauge gives up until the next hour. The
+  clock carries on from its own count in the meantime.
+- After a restart with no phone nearby the clock is blank until the next hour
+  that finds one.
+- The pairing is kept across restarts.
+
+On the phone, Solix Gauge shows as "Not Connected" most of the time. That is
+normal: it is only connected for the second or so it takes to read the time.
+
+iOS lists it as an input device. An iPhone only shows a few kinds of accessory
+in Settings and only reconnects by itself to ones that offer something it
+uses, so the gauge presents a single media key (mute) that it never presses.
+
+If you choose Forget This Device on the phone, restart the gauge before
+pairing again.
+
+This link is separate from the one to the S2000 and does not disturb it.
 
 ## AC output control
 
@@ -147,8 +231,9 @@ response" if it did not act within 5 seconds.
 
 ## Settings panel
 
-Swipe left anywhere on the screen to slide the settings panel in. Swipe right
-to go back.
+On the round board, swipe left anywhere on the screen to slide the settings
+panel in, and swipe right to go back. On the Waveshare board, tap the cog in
+the top right corner, and the cross to close.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -174,12 +259,15 @@ as soon as the screen comes back.
   every 200 ms while asleep.
 - It does not sleep while the pairing prompt or the AC confirm screen is up,
   or when Sleep is switched off in the [settings panel](#settings-panel).
-- With a computer attached over USB the gauge stays awake with the screen on.
+- With a computer attached over USB the round gauge stays awake with the
+  screen on. The Waveshare board sleeps when connected through its UART port.
   A charger does not count: the board cannot tell a charger from a battery, so
   it sleeps on either.
 
 In a test on a USB charger the chip spent 97 of 105 screen-off seconds in
-light sleep (about 92%). The current draw has not been measured.
+light sleep (about 92%). On the Waveshare board an earlier test, before the
+phone clock was added, measured about 94%. The current draw has not been
+measured on either.
 
 After a run that slept, the next boot logs the totals:
 
@@ -188,6 +276,8 @@ last run that slept: 1 wakes, screen off 105 s, chip in light sleep 97 s
 ```
 
 ## Side button
+
+The round board only.
 
 - **Short press:** wakes the screen.
 - **Hold for 5 seconds:** factory reset. Clears the saved S2000 address,
@@ -204,6 +294,8 @@ Check these before suspecting the firmware.
 | "S2000 not found" | S2000 is off, out of range, or its Bluetooth is off | Switch it on and bring it closer. The gauge keeps looking |
 | "Paired to phone • tap to re-pair" | The S2000 reports a different paired client | Tap the line, then press the S2000's power button |
 | "Didn't pair. Tap to retry." | The power button was not pressed within 60 seconds | Tap the line and try again |
+| No clock on the Waveshare board | No iPhone has been paired, or the gauge started with the phone out of range | Pair it (see [Clock from an iPhone](#clock-from-an-iphone)), or wait for the next hourly attempt |
+| Solix Gauge is not listed on the iPhone | The gauge is between its advertising windows, or the phone still holds an old pairing | Restart the gauge. If Solix Gauge is under My Devices, forget it first. Turning the phone's Bluetooth off and on refreshes the list |
 | Screen stays on when plugged into a computer | Intended: a USB host keeps it awake | Use a charger, or set `STAY_AWAKE_ON_USB_HOST` to `0` |
 
 To restart the S2000's wireless module, toggle its IoT setting: hold the AC
@@ -250,11 +342,10 @@ All are in `src/config.hpp`.
 | `SLEEP_POLL_INPUT_MS` | 200 ms | How often a sleeping gauge checks for a touch. Higher saves power and slows waking |
 | `SLEEP_POLL_MS` | 60 s | How often a sleeping gauge asks the S2000 for its status |
 | `LIVE_POLL_MS` | 5 s | The same, while the screen is on |
-| `IDLE_VIEW_AFTER_MS` | 3 s | Time at 0 W before the time line is hidden again |
 | `AC_CONFIRM_TIMEOUT_MS` | 8 s | How long the AC confirm screen waits |
 | `FACTORY_RESET_HOLD_MS` | 5 s | How long to hold the side button for a factory reset |
 
-The pin assignments are at the top of the same file.
+The pin assignments for both boards are at the top of the same file.
 
 ## How it works
 
@@ -281,6 +372,9 @@ Two points that cost time to find and may help anyone porting this:
   server are compiled in, even for a central-only device. `sdkconfig.defaults`
   enables both for that reason.
 - The S2000 will not hold a Bluetooth client while it is on Wi-Fi.
+- The Waveshare panel's pixels are about 6% wider than they are tall. The
+  firmware draws on a canvas of square pixels and squeezes it into the panel's
+  800 columns, so circles stay round.
 
 The protocol code in `src/solix/` and the state machines have no hardware
 dependencies and are covered by the host tests.
@@ -289,11 +383,14 @@ dependencies and are covered by the host tests.
 
 ```
 src/solix/   protocol: framing, TLV, crypto, negotiation and pairing session, telemetry
-src/ble/     link state machine (pure) and NimBLE central (device)
+src/ble/     link state machine (pure), NimBLE central, time from a paired phone
 src/ui/      formatting helpers, AC gesture (pure), LVGL screen (device)
-src/board/   SPI, I2C, backlight, button, display and touch drivers, sleep and wake
+src/board/   display, touch, backlight, button, sleep and wake; ws43_* files are the Waveshare board
+src/fonts/   the two large font sizes the Waveshare layout needs
 src/store/   settings saved in flash (NVS)
+src/clock.*  time of day
 test/        host unit tests
+tools/       font generator
 docs/        original design and implementation plan
 ```
 

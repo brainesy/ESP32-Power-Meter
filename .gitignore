@@ -9,4 +9,5 @@ sdkconfig.waveshare43
 .vscode/
 *.iml
 .superpowers/
+# Left over from the removed Wi-Fi clock: may still hold a network password.
 src/local_config.hpp

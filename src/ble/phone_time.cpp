@@ -13,7 +13,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-#include "net/clock_sync.hpp"
+#include "clock.hpp"
 
 extern "C" void ble_store_config_init(void);
 
@@ -220,7 +220,7 @@ int onTimeRead(uint16_t conn, const struct ble_gatt_error* err, struct ble_gatt_
       ESP_LOGW(TAG, "phone sent a time that makes no sense: %d-%u-%u %u:%u:%u", year, b[2], b[3], b[4], b[5], b[6]);
       return 0;
     }
-    net::clockSetLocal(year, b[2], b[3], b[4], b[5], b[6]);
+    wallclock::setLocal(year, b[2], b[3], b[4], b[5], b[6]);
     g_gotTime = true;
     ESP_LOGI(TAG, "time set from the phone: %04d-%02u-%02u %02u:%02u:%02u local", year, b[2], b[3], b[4], b[5], b[6]);
     return 0;
