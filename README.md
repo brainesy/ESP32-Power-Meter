@@ -267,9 +267,9 @@ as soon as the screen comes back.
   it sleeps on either.
 
 In a test on a USB charger the chip spent 97 of 105 screen-off seconds in
-light sleep (about 92%). On the Waveshare board an earlier test, before the
-phone clock was added, measured about 94%. The current draw has not been
-measured on either.
+light sleep (about 92%). On the Waveshare board, with the link to the phone
+up, it was 69 of 84 seconds (about 82%); a test before the phone clock was
+added measured about 94%. The current draw has not been measured on either.
 
 After a run that slept, the next boot logs the totals:
 
