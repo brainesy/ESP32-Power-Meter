@@ -118,6 +118,7 @@ void registerHid() {
 }
 
 constexpr uint64_t REREAD_US = 3600ull * 1000000;
+constexpr uint64_t FIRST_TIME_RETRY_US = 300ull * 1000000;  // until the time is first known
 constexpr uint64_t RETRY_US = 10ull * 1000000;
 constexpr int MAX_RETRIES = 5;
 
@@ -131,18 +132,41 @@ constexpr int WINDOW_S = 60;
 constexpr int PAIRING_WINDOW_S = 300;
 esp_timer_handle_t g_timer = nullptr;
 esp_timer_handle_t g_secTimer = nullptr;
+esp_timer_handle_t g_paramTimer = nullptr;
+int g_paramTries = 0;
+constexpr int SKIP_WANTED = 30, MAX_PARAM_TRIES = 4;
+constexpr uint64_t PARAM_RETRY_US = 5ull * 1000000;
 constexpr uint64_t SECURITY_WAIT_US = 1500 * 1000;
 void askForSecurity(void*);
 bool encrypted(uint16_t conn);
 
 int gapEvent(struct ble_gap_event* ev, void*);
 
+// An iPhone holds an input device at one exchange every 15 ms. Ask to be
+// allowed to skip 30 of them at a time, so the radio wakes about twice a
+// second and the chip can still sleep. The phone often refuses the first
+// request because it is changing the link itself; ask a few times.
+void askForSlowLink(void*) {
+  if (g_conn == BLE_HS_CONN_HANDLE_NONE) return;
+  ++g_paramTries;
+  struct ble_gap_upd_params p = {};
+  p.itvl_min = p.itvl_max = 12;  // 15 ms
+  p.latency = SKIP_WANTED;
+  p.supervision_timeout = 600;  // 6 s
+  if (int rc = ble_gap_update_params(g_conn, &p); rc != 0 && rc != BLE_HS_EALREADY)
+    ESP_LOGW(TAG, "conn param update rc=%d", rc);
+}
+
 void advertise() {
   struct ble_gap_ext_adv_params p = {};
   p.connectable = 1;
   p.scannable = 1;
   p.legacy_pdu = 1;
-  p.itvl_min = p.itvl_max = 510;  // 318.75 ms, one of the intervals Apple recommends
+  // 20 ms, which Apple asks of an accessory that wants to be found quickly. A
+  // locked iPhone listens only briefly now and then, and at a slow interval it
+  // could miss the gauge for the whole window. The window is short, so the
+  // extra radio time does not matter.
+  p.itvl_min = p.itvl_max = 32;
   p.own_addr_type = g_ownAddrType;
   p.primary_phy = BLE_HCI_LE_PHY_1M;
   p.secondary_phy = BLE_HCI_LE_PHY_1M;
@@ -201,7 +225,6 @@ void scheduleRead(uint64_t us) {
 }
 
 void readFailed(const char* why, int status) {
-  if (g_resting) return;  // we hung up ourselves
   ++g_failures;
   ESP_LOGW(TAG, "time not read: %s (status %d), attempt %d", why, status, g_failures);
   if (g_conn != BLE_HS_CONN_HANDLE_NONE) scheduleRead(g_failures < MAX_RETRIES ? RETRY_US : REREAD_US);
@@ -227,11 +250,12 @@ int onTimeRead(uint16_t conn, const struct ble_gatt_error* err, struct ble_gatt_
   }
   if (err->status == BLE_HS_EDONE && g_gotTime) {
     g_failures = 0;
-    // Done. An iPhone keeps an input device on a fast link (an exchange
-    // every 15 ms), which would cost sleep, so hang up; the gauge advertises
-    // again in an hour and the phone reconnects within a second or so.
-    g_resting = true;
-    ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    // Stay connected and read again in an hour. Hanging up would be cheaper,
+    // but an iPhone does not come back by itself to an accessory that
+    // disconnected on purpose, only to one whose link was lost.
+    scheduleRead(REREAD_US);
+    g_paramTries = 0;
+    askForSlowLink(nullptr);
     return 0;
   }
   readFailed(err->status == BLE_HS_EDONE ? "the phone has no Current Time" : "read refused", err->status);
@@ -311,6 +335,8 @@ int gapEvent(struct ble_gap_event* ev, void*) {
       g_conn = BLE_HS_CONN_HANDLE_NONE;
       esp_timer_stop(g_timer);
       esp_timer_stop(g_secTimer);
+      esp_timer_stop(g_paramTimer);
+      g_paramTries = 0;
       if (g_resting) esp_timer_start_once(g_timer, REREAD_US);
       else advertise();
       return 0;
@@ -318,18 +344,29 @@ int gapEvent(struct ble_gap_event* ev, void*) {
       // Advertising ends when a phone connects (reason 0) or when its time is
       // up. No phone: stay quiet and try again in an hour.
       if (g_conn == BLE_HS_CONN_HANDLE_NONE && ev->adv_complete.reason != 0) {
-        ESP_LOGI(TAG, "no phone in range; trying again in an hour");
+        // With no time at all yet (a start-up with the phone away), look
+        // again sooner than the hourly refresh.
+        const bool haveTime = wallclock::valid();
+        ESP_LOGI(TAG, "no phone in range; trying again in %s", haveTime ? "an hour" : "five minutes");
         g_resting = true;
         esp_timer_stop(g_timer);
-        esp_timer_start_once(g_timer, REREAD_US);
+        esp_timer_start_once(g_timer, haveTime ? REREAD_US : FIRST_TIME_RETRY_US);
       }
       return 0;
     case BLE_GAP_EVENT_CONN_UPDATE: {
       struct ble_gap_conn_desc d;
       if (ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0)
-        ESP_LOGI(TAG, "conn params: interval %u ms, timeout %u ms", d.conn_itvl * 5 / 4, d.supervision_timeout * 10);
+        ESP_LOGI(TAG, "conn params: interval %u ms, may skip %u, timeout %u ms (status %d)", d.conn_itvl * 5 / 4,
+                 d.conn_latency, d.supervision_timeout * 10, ev->conn_update.status);
+      if (g_paramTries > 0 && g_paramTries < MAX_PARAM_TRIES && d.conn_latency < SKIP_WANTED) {
+        esp_timer_stop(g_paramTimer);
+        esp_timer_start_once(g_paramTimer, PARAM_RETRY_US);
+      }
       return 0;
     }
+    case BLE_GAP_EVENT_SUBSCRIBE:
+      ESP_LOGI(TAG, "phone %s the input report", ev->subscribe.cur_notify ? "subscribed to" : "unsubscribed from");
+      return 0;
     default:
       return 0;
   }
@@ -354,6 +391,8 @@ void phoneTimeConfigure() {
   esp_timer_create(&args, &g_timer);
   const esp_timer_create_args_t secArgs = {askForSecurity, nullptr, ESP_TIMER_TASK, "phone_sec", true};
   esp_timer_create(&secArgs, &g_secTimer);
+  const esp_timer_create_args_t paramArgs = {askForSlowLink, nullptr, ESP_TIMER_TASK, "phone_param", true};
+  esp_timer_create(&paramArgs, &g_paramTimer);
 }
 
 void phoneTimeOnSync(uint8_t ownAddrType) {

@@ -200,21 +200,23 @@ To pair:
 
 After that it looks after itself:
 
-- At start-up and once an hour the gauge advertises for up to a minute. A
-  paired phone in range connects within a few seconds, the gauge reads the
-  time and hangs up.
-- If the phone is not in range, the gauge gives up until the next hour. The
-  clock carries on from its own count in the meantime.
-- After a restart with no phone nearby the clock is blank until the next hour
-  that finds one.
+- The phone reconnects whenever it is in range, locked or not. The gauge
+  reads the time on connecting and again every hour.
+- The link stays up in between, at a slow pace (the radio wakes about twice a
+  second) so the chip can still sleep. On the phone, Solix Gauge shows as
+  connected.
+- At start-up, and whenever the link is lost, the gauge advertises for a
+  minute. If the phone does not answer it goes quiet and tries again in an
+  hour. The clock carries on from its own count in the meantime.
+- After a restart with no phone nearby the clock is blank, and the gauge
+  looks for the phone every five minutes until it has the time.
 - The pairing is kept across restarts.
-
-On the phone, Solix Gauge shows as "Not Connected" most of the time. That is
-normal: it is only connected for the second or so it takes to read the time.
 
 iOS lists it as an input device. An iPhone only shows a few kinds of accessory
 in Settings and only reconnects by itself to ones that offer something it
 uses, so the gauge presents a single media key (mute) that it never presses.
+It also has to stay connected: an iPhone does not come back by itself to an
+accessory that hung up on purpose.
 
 If you choose Forget This Device on the phone, restart the gauge before
 pairing again.
@@ -294,7 +296,7 @@ Check these before suspecting the firmware.
 | "S2000 not found" | S2000 is off, out of range, or its Bluetooth is off | Switch it on and bring it closer. The gauge keeps looking |
 | "Paired to phone • tap to re-pair" | The S2000 reports a different paired client | Tap the line, then press the S2000's power button |
 | "Didn't pair. Tap to retry." | The power button was not pressed within 60 seconds | Tap the line and try again |
-| No clock on the Waveshare board | No iPhone has been paired, or the gauge started with the phone out of range | Pair it (see [Clock from an iPhone](#clock-from-an-iphone)), or wait for the next hourly attempt |
+| No clock on the Waveshare board | No iPhone has been paired, or the gauge started with the phone out of range | Pair it (see [Clock from an iPhone](#clock-from-an-iphone)), or wait: it looks again every five minutes until it has the time |
 | Solix Gauge is not listed on the iPhone | The gauge is between its advertising windows, or the phone still holds an old pairing | Restart the gauge. If Solix Gauge is under My Devices, forget it first. Turning the phone's Bluetooth off and on refreshes the list |
 | Screen stays on when plugged into a computer | Intended: a USB host keeps it awake | Use a charger, or set `STAY_AWAKE_ON_USB_HOST` to `0` |
 

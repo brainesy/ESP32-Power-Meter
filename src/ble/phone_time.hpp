@@ -6,12 +6,15 @@ namespace ble {
 
 // Time of day from a phone. The gauge advertises as a Bluetooth accessory;
 // once it has been paired with an iPhone (Settings > Bluetooth), the phone
-// reconnects by itself whenever it is near, the gauge reads the time from the
-// phone's Current Time Service and hangs up. It does so at start-up and then
-// hourly, advertising for a minute each time; if the phone is not in range it
-// gives up until the next hour. A gauge that has not been paired advertises
-// for five minutes after start-up: restart it to pair. Only on the Waveshare board; elsewhere
-// both calls do nothing.
+// reconnects by itself whenever it is near. The gauge reads the time from the
+// phone's Current Time Service on connecting and then hourly, and keeps the
+// link up in between at a pace that lets the chip sleep.
+//
+// It advertises for a minute at start-up and whenever the link is lost. If
+// the phone does not answer it goes quiet and tries again in an hour, or in
+// five minutes while it has no time at all. A gauge that has not been paired
+// advertises for five minutes after start-up: restart it to pair. Only on the
+// Waveshare board; elsewhere both calls do nothing.
 
 // Pairing settings and the gauge's own name. Call before the host task starts.
 void phoneTimeConfigure();
