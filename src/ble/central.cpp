@@ -14,6 +14,7 @@
 #include "nimble/nimble_port_freertos.h"
 #include "os/os_mbuf.h"
 
+#include "ble/phone_time.hpp"
 #include "config.hpp"
 
 namespace ble {
@@ -240,6 +241,7 @@ void onSync() {
   ble_hs_id_infer_auto(0, &g_ownAddrType);
   g_synced = true;
   ESP_LOGI(TAG, "nimble synced, own addr type %d", g_ownAddrType);
+  phoneTimeOnSync(g_ownAddrType);
 }
 
 void onReset(int reason) {
@@ -258,6 +260,7 @@ void Central::init(CentralCallbacks cb) {
   ESP_ERROR_CHECK(nimble_port_init());
   ble_hs_cfg.sync_cb = onSync;
   ble_hs_cfg.reset_cb = onReset;
+  phoneTimeConfigure();
   nimble_port_freertos_init(hostTask);
 }
 

@@ -571,13 +571,13 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
     lv_obj_set_scrollable(btn, false);
     lv_obj_set_clickable(btn, true);
     lv_obj_add_event_cb(btn, onSettingsButton, LV_EVENT_CLICKED, nullptr);
-    // Time of day in the opposite corner, level with the cog. Empty until
-    // the time is known.
+    // Time of day in the opposite corner, the tops of its digits level with
+    // the top of the cog. Empty until the time is known.
     g_lblClock = lv_label_create(screen);
     lv_obj_set_style_text_font(g_lblClock, F12, 0);
     lv_obj_set_style_text_color(g_lblClock, lv_color_hex(C_MUTED), 0);
     lv_label_set_text(g_lblClock, "");
-    lv_obj_align(g_lblClock, LV_ALIGN_TOP_LEFT, K * 12, K * 17);
+    lv_obj_align(g_lblClock, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
 
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
@@ -658,9 +658,9 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   const bool showTime = line.empty() && s.t;
   if (showTime) line = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
   // Time remaining is shown large; status messages are longer and stay small.
-  // Green = time to full (charging), white = time to empty.
+  // Green = time to full (charging), amber = time to empty, like IN and OUT.
   uint32_t timeColor = C_MUTED;
-  if (showTime) timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_TEXT;
+  if (showTime) timeColor = s.t->charging == solix::ChargingStatus::Charging ? C_GREEN : C_AMBER;
   if (changed(g_timeBig, showTime ? 1 : 0)) {
     lv_obj_set_style_text_font(g_lblTime, showTime ? F26 : F12, 0);
     lv_obj_set_style_pad_ver(g_lblTime, K * (showTime ? 2 : 6), 0);

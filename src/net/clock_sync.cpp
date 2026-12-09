@@ -2,16 +2,57 @@
 #include "net/clock_sync.hpp"
 
 #include <atomic>
+#include <cstdlib>
+#include <ctime>
+#include <sys/time.h>
+
+#include "esp_log.h"
 
 #if defined(BOARD_WAVESHARE_43) && __has_include("local_config.hpp")
-#include <cstdlib>
+#include "local_config.hpp"
+#define HAVE_WIFI_CLOCK 1
+#else
+#define HAVE_WIFI_CLOCK 0
+#endif
+
+namespace net {
+namespace {
+std::atomic<bool> g_valid{false};
+}
+
+bool clockValid() { return g_valid.load(); }
+
+void clockSetLocal(int year, int month, int day, int hour, int minute, int second) {
+  struct tm tm = {};
+  tm.tm_year = year - 1900;
+  tm.tm_mon = month - 1;
+  tm.tm_mday = day;
+  tm.tm_hour = hour;
+  tm.tm_min = minute;
+  tm.tm_sec = second;
+  tm.tm_isdst = -1;
+  const time_t t = mktime(&tm);
+  if (t == static_cast<time_t>(-1)) return;
+  const struct timeval tv = {t, 0};
+  settimeofday(&tv, nullptr);
+  g_valid.store(true);
+}
+
+// The time zone must be in place before anything sets or shows the time.
+static void applyTimeZone() {
+#if HAVE_WIFI_CLOCK
+  setenv("TZ", CLOCK_TZ, 1);
+  tzset();
+#endif
+}
+}  // namespace net
+
+#if HAVE_WIFI_CLOCK
 #include <cstring>
-#include <ctime>
 #include <string>
 
 #include "esp_event.h"
 #include "esp_heap_caps.h"
-#include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_sntp.h"
 #include "esp_wifi.h"
@@ -19,14 +60,11 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 
-#include "local_config.hpp"
-
 namespace net {
 
 static const char* TAG = "clock";
 
 namespace {
-std::atomic<bool> g_valid{false};
 EventGroupHandle_t g_events = nullptr;
 constexpr EventBits_t GOT_IP = 1, DROPPED = 2;
 
@@ -127,8 +165,6 @@ bool syncOnce() {
 }
 
 void task(void*) {
-  setenv("TZ", CLOCK_TZ, 1);
-  tzset();
   g_events = xEventGroupCreate();
   ESP_ERROR_CHECK(esp_netif_init());
   esp_err_t err = esp_event_loop_create_default();
@@ -155,16 +191,17 @@ void task(void*) {
 }
 }  // namespace
 
-void clockSyncStart() { xTaskCreate(task, "clock", 4608, nullptr, 3, nullptr); }
-bool clockValid() { return g_valid.load(); }
+void clockSyncStart() {
+  applyTimeZone();
+  xTaskCreate(task, "clock", 4608, nullptr, 3, nullptr);
+}
 
 }  // namespace net
 
 #else
 
 namespace net {
-void clockSyncStart() {}
-bool clockValid() { return false; }
+void clockSyncStart() { applyTimeZone(); }
 }  // namespace net
 
 #endif
