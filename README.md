@@ -230,7 +230,8 @@ This link is separate from the one to the S2000 and does not disturb it.
 Swipe left on the gauge to show the time in large digits across the whole
 screen. Swipe right to go back to the gauge.
 
-- The S2000's battery percentage is in the top right corner.
+- The S2000's battery percentage is in the top left corner. While the battery
+  is discharging, an hourglass and the time until it is empty follow it.
 - A **Night** switch in the bottom left chooses between two modes. Day mode uses
   the gauge's normal colours. Night mode is for a dark room: a black screen
   with the time in a dim red. The choice is saved.

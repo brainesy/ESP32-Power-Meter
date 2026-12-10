@@ -7,9 +7,9 @@ using namespace ble;
 using solix::ChargingStatus;
 
 static void test_format_time_cases() {
-  TEST_ASSERT_EQUAL_STRING("25h 00m", formatTimeRemaining(250, ChargingStatus::Discharging).c_str());
-  TEST_ASSERT_EQUAL_STRING("4h 06m", formatTimeRemaining(41, ChargingStatus::Discharging).c_str());
-  TEST_ASSERT_EQUAL_STRING("1h 00m", formatTimeRemaining(10, ChargingStatus::Charging).c_str());
+  TEST_ASSERT_EQUAL_STRING("25h 0m", formatTimeRemaining(250, ChargingStatus::Discharging).c_str());
+  TEST_ASSERT_EQUAL_STRING("4h 6m", formatTimeRemaining(41, ChargingStatus::Discharging).c_str());
+  TEST_ASSERT_EQUAL_STRING("1h 0m", formatTimeRemaining(10, ChargingStatus::Charging).c_str());
   TEST_ASSERT_EQUAL_STRING("--", formatTimeRemaining(41, ChargingStatus::Idle).c_str());
   TEST_ASSERT_EQUAL_STRING("--", formatTimeRemaining(std::nullopt, ChargingStatus::Discharging).c_str());
   TEST_ASSERT_EQUAL_STRING("--", formatTimeRemaining(0, ChargingStatus::Charging).c_str());

@@ -187,7 +187,15 @@ void settingsShow(bool open, bool animate) {
 // stays dark even at 8 ms on in every 10 ms, so it cannot be dimmed that way.)
 lv_obj_t* g_clock = nullptr;  // null on the round panel
 lv_obj_t *g_clockTime, *g_clockAmPm, *g_clockMsg, *g_nightSwitch, *g_nightLbl, *g_clockBatt;
-std::string g_clockBattShown;
+lv_obj_t *g_clockGlass, *g_clockLeft;  // hourglass and time to empty, shown while discharging
+lv_obj_t *g_battIcon, *g_battBody, *g_battNub, *g_battFill;  // battery outline that fills to match
+std::string g_clockBattShown, g_clockLeftShown;
+// The battery and the hourglass are drawn here, not taken from the symbol
+// font, so that they match: outlines with the same stroke, the same height.
+constexpr int ICON_LINE = 4, BATT_W = 50, BATT_H = 30, BATT_INNER = BATT_W - 2 * ICON_LINE - 6;
+// An hourglass drawn as one stroke: across the top, down to the opposite
+// corner, across the bottom and back up.
+const lv_point_precise_t HOURGLASS_PTS[] = {{2, 2}, {24, 2}, {2, 28}, {24, 28}, {2, 2}};
 bool g_clockOpen = false, g_clockNight = false;
 std::atomic<bool> g_keepAwake{false};
 std::string g_clockShown;
@@ -198,8 +206,12 @@ void clockApplyMode() {
   const bool n = g_clockNight;
   lv_obj_set_style_bg_color(g_clock, lv_color_hex(n ? 0x000000 : C_BG), 0);
   lv_obj_set_style_text_color(g_clockTime, lv_color_hex(n ? C_NIGHT : C_TEXT), 0);
-  for (lv_obj_t* o : {g_clockAmPm, g_clockMsg, g_nightLbl, g_clockBatt})
+  for (lv_obj_t* o : {g_clockAmPm, g_clockMsg, g_nightLbl, g_clockBatt, g_clockLeft})
     lv_obj_set_style_text_color(o, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
+  lv_obj_set_style_line_color(g_clockGlass, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
+  lv_obj_set_style_border_color(g_battBody, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
+  lv_obj_set_style_bg_color(g_battNub, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
+  lv_obj_set_style_bg_color(g_battFill, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
   lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT_DIM : C_PILL_OFF), LV_PART_MAIN);
   lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT_DIM : C_BLUE), LV_PART_INDICATOR | LV_STATE_CHECKED);
   lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT : C_TEXT), LV_PART_KNOB);
@@ -258,7 +270,7 @@ void clockCreate(lv_obj_t* screen, bool night) {
   lv_obj_align(g_clockMsg, LV_ALIGN_CENTER, 0, K * -20);
   lv_obj_set_hidden(g_clockMsg, true);
 
-  // Bottom left: the Night switch. Top right: the S2000's battery level.
+  // Bottom left: the Night switch.
   g_nightSwitch = lv_switch_create(g_clock);
   lv_obj_set_size(g_nightSwitch, K * 52, K * 28);
   lv_obj_align(g_nightSwitch, LV_ALIGN_BOTTOM_LEFT, K * 16, K * -16);
@@ -269,10 +281,52 @@ void clockCreate(lv_obj_t* screen, bool night) {
   lv_obj_set_style_text_font(g_nightLbl, F14, 0);
   lv_label_set_text(g_nightLbl, "Night");
   lv_obj_align_to(g_nightLbl, g_nightSwitch, LV_ALIGN_OUT_RIGHT_MID, K * 10, 0);
-  g_clockBatt = lv_label_create(g_clock);
-  lv_obj_set_style_text_font(g_clockBatt, F_ICON, 0);  // the large size that has the battery symbols
+  // Top left, in a row: the S2000's battery level and, while it is
+  // discharging, an hourglass and the time until it is empty.
+  lv_obj_t* row = lv_obj_create(g_clock);
+  lv_obj_remove_style_all(row);
+  lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(row, 14, 0);
+  lv_obj_align(row, LV_ALIGN_TOP_LEFT, K * 16, K * 12);
+  lv_obj_set_clickable(row, false);
+  g_battIcon = lv_obj_create(row);
+  lv_obj_remove_style_all(g_battIcon);
+  lv_obj_set_size(g_battIcon, BATT_W + 6, BATT_H);
+  lv_obj_set_clickable(g_battIcon, false);
+  g_battBody = lv_obj_create(g_battIcon);
+  lv_obj_remove_style_all(g_battBody);
+  lv_obj_set_size(g_battBody, BATT_W, BATT_H);
+  lv_obj_set_style_radius(g_battBody, 6, 0);
+  lv_obj_set_style_border_width(g_battBody, ICON_LINE, 0);
+  lv_obj_set_clickable(g_battBody, false);
+  g_battNub = lv_obj_create(g_battIcon);
+  lv_obj_remove_style_all(g_battNub);
+  lv_obj_set_size(g_battNub, 5, 12);
+  lv_obj_align(g_battNub, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_set_style_bg_opa(g_battNub, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(g_battNub, 2, 0);
+  g_battFill = lv_obj_create(g_battIcon);
+  lv_obj_remove_style_all(g_battFill);
+  lv_obj_set_size(g_battFill, BATT_INNER, BATT_H - 2 * ICON_LINE - 6);
+  lv_obj_align(g_battFill, LV_ALIGN_LEFT_MID, ICON_LINE + 3, 0);
+  lv_obj_set_style_bg_opa(g_battFill, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(g_battFill, 1, 0);
+  lv_obj_set_hidden(g_battIcon, true);
+  g_clockBatt = lv_label_create(row);
+  lv_obj_set_style_text_font(g_clockBatt, F_ICON, 0);
   lv_label_set_text(g_clockBatt, "");
-  lv_obj_align(g_clockBatt, LV_ALIGN_TOP_RIGHT, K * -16, K * 12);
+  g_clockGlass = lv_line_create(row);
+  lv_line_set_points(g_clockGlass, HOURGLASS_PTS, 5);
+  lv_obj_set_style_line_width(g_clockGlass, ICON_LINE, 0);
+  lv_obj_set_style_line_rounded(g_clockGlass, true, 0);
+  lv_obj_set_style_margin_left(g_clockGlass, K * 12, 0);  // a gap after the battery level
+  g_clockLeft = lv_label_create(row);
+  lv_obj_set_style_text_font(g_clockLeft, F_ICON, 0);
+  lv_label_set_text(g_clockLeft, "");
+  lv_obj_set_hidden(g_clockGlass, true);
+  lv_obj_set_hidden(g_clockLeft, true);
 
   clockApplyMode();
   lv_obj_set_hidden(g_clock, true);
@@ -289,18 +343,31 @@ void clockRender(const Snapshot& s) {
     clockShow(false);
     return;
   }
-  // Battery level, with a battery symbol that fills to match. Empty when
+  // Battery level, beside a battery outline that fills to match. Hidden when
   // there is no reading.
   std::string batt;
   if ((s.link == LinkState::Live || s.link == LinkState::BoundElsewhere) && s.t && s.t->soc) {
-    const int soc = *s.t->soc;
-    const char* sym = soc >= 88 ? LV_SYMBOL_BATTERY_FULL : soc >= 63 ? LV_SYMBOL_BATTERY_3 : soc >= 38 ? LV_SYMBOL_BATTERY_2
-                    : soc >= 13 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
-    batt = std::string(sym) + " " + std::to_string(soc) + "%";
+    batt = std::to_string(*s.t->soc) + "%";
   }
   if (batt != g_clockBattShown) {
     g_clockBattShown = batt;
     lv_label_set_text(g_clockBatt, batt.c_str());
+    lv_obj_set_hidden(g_battIcon, batt.empty());
+    if (!batt.empty()) {
+      const int soc = *s.t->soc > 100 ? 100 : *s.t->soc;
+      lv_obj_set_width(g_battFill, soc * BATT_INNER / 100);
+      lv_obj_set_hidden(g_battFill, soc * BATT_INNER / 100 < 1);
+    }
+  }
+
+  std::string left;
+  if (!batt.empty() && s.t->charging == solix::ChargingStatus::Discharging && hasTimeRemaining(*s.t))
+    left = formatTimeRemaining(s.t->timeRemainingTenths, s.t->charging);
+  if (left != g_clockLeftShown) {
+    g_clockLeftShown = left;
+    lv_label_set_text(g_clockLeft, left.c_str());
+    lv_obj_set_hidden(g_clockGlass, left.empty());
+    lv_obj_set_hidden(g_clockLeft, left.empty());
   }
 
   char buf[8] = "";
@@ -321,7 +388,7 @@ void clockRender(const Snapshot& s) {
   lv_label_set_text(g_clockAmPm, ampm);
   // The digits sit a little left of centre so that they and the am/pm beside
   // them are centred together; am/pm shares their baseline.
-  lv_obj_align(g_clockTime, LV_ALIGN_CENTER, K * -20, K * -18);
+  lv_obj_align(g_clockTime, LV_ALIGN_CENTER, K * -20, 0);
   lv_obj_align_to(g_clockAmPm, g_clockTime, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 4, -36);
 }
 

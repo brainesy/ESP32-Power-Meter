@@ -13,7 +13,7 @@ std::string formatTimeRemaining(std::optional<uint16_t> tenths, ChargingStatus s
   if (status != ChargingStatus::Discharging && status != ChargingStatus::Charging) return "--";
   const unsigned minutes = *tenths * 6u;
   char buf[32];
-  snprintf(buf, sizeof(buf), "%uh %02um", minutes / 60u, minutes % 60u);
+  snprintf(buf, sizeof(buf), "%uh %um", minutes / 60u, minutes % 60u);
   return buf;
 }
 
