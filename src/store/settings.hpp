@@ -32,6 +32,10 @@ struct SleepStats {
 bool loadSleepEnabled();
 void saveSleepEnabled(bool enabled);
 
+// The clock screen's mode: day (false) or night. Day unless the user chose night.
+bool loadClockNight();
+void saveClockNight(bool night);
+
 SleepStats loadSleepStats();
 void saveSleepStats(const SleepStats& s);
 

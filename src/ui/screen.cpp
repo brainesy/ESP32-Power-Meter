@@ -1,6 +1,7 @@
 #ifndef HOST_TEST
 #include "ui/screen.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <ctime>
 #include <string>
@@ -14,6 +15,7 @@
 #if UI_SCALE == 2
 LV_FONT_DECLARE(font_montserrat_52)
 LV_FONT_DECLARE(font_montserrat_96_digits)
+LV_FONT_DECLARE(font_montserrat_240_time)
 #endif
 
 namespace ui {
@@ -174,6 +176,153 @@ void settingsShow(bool open, bool animate) {
   lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
   lv_anim_set_completed_cb(&a, settingsHideWhenClosed);
   lv_anim_start(&a);
+}
+
+// The clock screen (wide screens only): a swipe left on the gauge shows it and
+// a swipe right goes back. It covers the whole screen with the time in very
+// large digits and a Night switch. Night mode is for a dark room: a black
+// screen with everything in a dim red. The backlight on this board can only be
+// on or off, so the colours are all there is to dim with. (Pulsing the
+// backlight's enable line through the I/O expander was tried: its driver
+// stays dark even at 8 ms on in every 10 ms, so it cannot be dimmed that way.)
+lv_obj_t* g_clock = nullptr;  // null on the round panel
+lv_obj_t *g_clockTime, *g_clockAmPm, *g_clockMsg, *g_nightSwitch, *g_nightLbl, *g_clockBatt;
+std::string g_clockBattShown;
+bool g_clockOpen = false, g_clockNight = false;
+std::atomic<bool> g_keepAwake{false};
+std::string g_clockShown;
+// The panel has 32 levels of red; these are levels 9 and 4.
+constexpr uint32_t C_NIGHT = 0x480000, C_NIGHT_DIM = 0x200000;
+
+void clockApplyMode() {
+  const bool n = g_clockNight;
+  lv_obj_set_style_bg_color(g_clock, lv_color_hex(n ? 0x000000 : C_BG), 0);
+  lv_obj_set_style_text_color(g_clockTime, lv_color_hex(n ? C_NIGHT : C_TEXT), 0);
+  for (lv_obj_t* o : {g_clockAmPm, g_clockMsg, g_nightLbl, g_clockBatt})
+    lv_obj_set_style_text_color(o, lv_color_hex(n ? C_NIGHT : C_MUTED), 0);
+  lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT_DIM : C_PILL_OFF), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT_DIM : C_BLUE), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(g_nightSwitch, lv_color_hex(n ? C_NIGHT : C_TEXT), LV_PART_KNOB);
+}
+
+void clockRender(const Snapshot& s);
+
+void clockShow(bool open) {
+  if (!g_clock || open == g_clockOpen) return;
+  g_clockOpen = open;
+  g_keepAwake.store(open);  // a clock that turns itself off is no use
+  g_clockShown.clear();
+  // Fill it in before it is shown, so it never appears with stale contents.
+  if (open && g_haveLast) clockRender(g_last);
+  lv_obj_set_hidden(g_clock, !g_clockOpen);
+}
+
+void onNightSwitch(lv_event_t*) {
+  g_clockNight = lv_obj_has_state(g_nightSwitch, LV_STATE_CHECKED);
+  clockApplyMode();
+  if (g_cb.onClockNight) g_cb.onClockNight(g_clockNight);
+}
+
+// Wide screens: swipe left on the gauge for the clock, right to come back.
+void onWideGesture(lv_event_t*) {
+  if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
+  const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+  if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+  g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
+  if (dir == LV_DIR_RIGHT) {
+    clockShow(false);
+  } else if (!g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt) {
+    clockShow(true);
+  }
+}
+
+void clockCreate(lv_obj_t* screen, bool night) {
+#if UI_SCALE == 2
+  g_clockNight = night;
+  g_clock = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_clock);
+  lv_obj_set_size(g_clock, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_opa(g_clock, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(g_clock, false);
+  lv_obj_set_clickable(g_clock, true);  // nothing underneath can be pressed
+
+  g_clockTime = lv_label_create(g_clock);
+  lv_obj_set_style_text_font(g_clockTime, &font_montserrat_240_time, 0);
+  lv_label_set_text(g_clockTime, "");
+  g_clockAmPm = lv_label_create(g_clock);
+  lv_obj_set_style_text_font(g_clockAmPm, F26, 0);
+  lv_label_set_text(g_clockAmPm, "");
+  g_clockMsg = lv_label_create(g_clock);
+  lv_obj_set_style_text_font(g_clockMsg, F14, 0);
+  lv_label_set_text(g_clockMsg, "Waiting for the phone to set the time");
+  lv_obj_align(g_clockMsg, LV_ALIGN_CENTER, 0, K * -20);
+  lv_obj_set_hidden(g_clockMsg, true);
+
+  // Bottom left: the Night switch. Top right: the S2000's battery level.
+  g_nightSwitch = lv_switch_create(g_clock);
+  lv_obj_set_size(g_nightSwitch, K * 52, K * 28);
+  lv_obj_align(g_nightSwitch, LV_ALIGN_BOTTOM_LEFT, K * 16, K * -16);
+  lv_obj_set_ext_click_area(g_nightSwitch, K * 12);
+  lv_obj_set_state(g_nightSwitch, LV_STATE_CHECKED, night);
+  lv_obj_add_event_cb(g_nightSwitch, onNightSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+  g_nightLbl = lv_label_create(g_clock);
+  lv_obj_set_style_text_font(g_nightLbl, F14, 0);
+  lv_label_set_text(g_nightLbl, "Night");
+  lv_obj_align_to(g_nightLbl, g_nightSwitch, LV_ALIGN_OUT_RIGHT_MID, K * 10, 0);
+  g_clockBatt = lv_label_create(g_clock);
+  lv_obj_set_style_text_font(g_clockBatt, F_ICON, 0);  // the large size that has the battery symbols
+  lv_label_set_text(g_clockBatt, "");
+  lv_obj_align(g_clockBatt, LV_ALIGN_TOP_RIGHT, K * -16, K * 12);
+
+  clockApplyMode();
+  lv_obj_set_hidden(g_clock, true);
+  lv_obj_add_event_cb(screen, onWideGesture, LV_EVENT_GESTURE, nullptr);
+#else
+  (void)screen;
+  (void)night;
+#endif
+}
+
+void clockRender(const Snapshot& s) {
+  if (!g_clock || !g_clockOpen) return;
+  if (s.link == LinkState::BindPrompt) {  // the gauge needs an answer
+    clockShow(false);
+    return;
+  }
+  // Battery level, with a battery symbol that fills to match. Empty when
+  // there is no reading.
+  std::string batt;
+  if ((s.link == LinkState::Live || s.link == LinkState::BoundElsewhere) && s.t && s.t->soc) {
+    const int soc = *s.t->soc;
+    const char* sym = soc >= 88 ? LV_SYMBOL_BATTERY_FULL : soc >= 63 ? LV_SYMBOL_BATTERY_3 : soc >= 38 ? LV_SYMBOL_BATTERY_2
+                    : soc >= 13 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+    batt = std::string(sym) + " " + std::to_string(soc) + "%";
+  }
+  if (batt != g_clockBattShown) {
+    g_clockBattShown = batt;
+    lv_label_set_text(g_clockBatt, batt.c_str());
+  }
+
+  char buf[8] = "";
+  const char* ampm = "";
+  const bool valid = wallclock::valid();
+  if (valid) {
+    const time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    snprintf(buf, sizeof(buf), "%d:%02d", tm.tm_hour % 12 == 0 ? 12 : tm.tm_hour % 12, tm.tm_min);
+    ampm = tm.tm_hour < 12 ? "am" : "pm";
+  }
+  const std::string key = std::string(buf) + ampm;
+  if (key == g_clockShown && !g_clockShown.empty()) return;
+  g_clockShown = key.empty() ? " " : key;
+  lv_obj_set_hidden(g_clockMsg, valid);
+  lv_label_set_text(g_clockTime, buf);
+  lv_label_set_text(g_clockAmPm, ampm);
+  // The digits sit a little left of centre so that they and the am/pm beside
+  // them are centred together; am/pm shares their baseline.
+  lv_obj_align(g_clockTime, LV_ALIGN_CENTER, K * -20, K * -18);
+  lv_obj_align_to(g_clockAmPm, g_clockTime, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 4, -36);
 }
 
 void sleepHintText(bool enabled) {
@@ -366,7 +515,7 @@ lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_align_t align, int x
 }
 }  // namespace
 
-void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
+void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, bool clockNight) {
   g_gesture = &gesture;
   g_cb = std::move(cb);
   lv_obj_t* screen = lv_screen_active();
@@ -611,8 +760,11 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled) {
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
+    clockCreate(screen, clockNight);  // last, so it covers everything else
   }
 }
+
+bool screenKeepsAwake() { return g_keepAwake.load(); }
 
 void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   g_last = s;
@@ -623,6 +775,8 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   // The settings panel does not survive the screen turning off, or a prompt
   // that needs an answer.
   if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
+
+  clockRender(s);
 
   if (g_tempBox) {
     const bool show = connected && s.t && s.t->temperatureC;

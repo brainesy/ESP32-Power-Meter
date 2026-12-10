@@ -126,8 +126,8 @@ Last measured builds:
 
 | Board | Static RAM | Flash | Share of app partition |
 |---|---|---|---|
-| Round (`esp32c3`) | 73,212 bytes | 1,255,240 bytes | 39.9% |
-| Waveshare (`waveshare43`) | 36,336 bytes | 1,386,907 bytes | 44.1% |
+| Round (`esp32c3`) | 73,268 bytes | 1,256,114 bytes | 39.9% |
+| Waveshare (`waveshare43`) | 36,424 bytes | 1,498,523 bytes | 47.6% |
 
 ## First run and pairing
 
@@ -179,6 +179,8 @@ The differences:
   supplied it. See [Clock from an iPhone](#clock-from-an-iphone).
 - **Temperature:** the S2000's temperature is in the bottom right corner, in
   °C, while the gauge is live.
+- **Clock screen:** swipe left on the gauge for a full-screen clock, and
+  swipe right to come back. See [Clock screen](#clock-screen).
 - **No button:** touch is the only way to wake the screen, and there is no
   factory reset.
 - **Sleep:** the screen is switched off completely while asleep, and comes
@@ -222,6 +224,23 @@ If you choose Forget This Device on the phone, restart the gauge before
 pairing again.
 
 This link is separate from the one to the S2000 and does not disturb it.
+
+### Clock screen
+
+Swipe left on the gauge to show the time in large digits across the whole
+screen. Swipe right to go back to the gauge.
+
+- The S2000's battery percentage is in the top right corner.
+- A **Night** switch in the bottom left chooses between two modes. Day mode uses
+  the gauge's normal colours. Night mode is for a dark room: a black screen
+  with the time in a dim red. The choice is saved.
+- The backlight on this board can only be on or off, so night mode dims with
+  colour alone. A black screen still lets a little backlight through.
+- The gauge does not go to sleep while the clock screen is showing.
+- Until an iPhone has supplied the time, the screen says it is waiting for the
+  phone.
+- If the S2000 asks for its power button to be pressed, the gauge comes back
+  by itself.
 
 ## AC output control
 
@@ -388,7 +407,7 @@ src/solix/   protocol: framing, TLV, crypto, negotiation and pairing session, te
 src/ble/     link state machine (pure), NimBLE central, time from a paired phone
 src/ui/      formatting helpers, AC gesture (pure), LVGL screen (device)
 src/board/   display, touch, backlight, button, sleep and wake; ws43_* files are the Waveshare board
-src/fonts/   the two large font sizes the Waveshare layout needs
+src/fonts/   the large font sizes the Waveshare layout and clock screen need
 src/store/   settings saved in flash (NVS)
 src/clock.*  time of day
 test/        host unit tests

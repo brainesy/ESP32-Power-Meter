@@ -108,6 +108,25 @@ void saveSleepEnabled(bool enabled) {
   nvs_close(h);
 }
 
+bool loadClockNight() {
+  ensureNvs();
+  uint8_t v = 0;
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
+  nvs_get_u8(h, "clk_night", &v);
+  nvs_close(h);
+  return v != 0;
+}
+
+void saveClockNight(bool night) {
+  ensureNvs();
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+  nvs_set_u8(h, "clk_night", night ? 1 : 0);
+  nvs_commit(h);
+  nvs_close(h);
+}
+
 SleepStats loadSleepStats() {
   ensureNvs();
   SleepStats st;

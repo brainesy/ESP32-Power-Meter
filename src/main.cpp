@@ -206,7 +206,8 @@ void onTick(void*) {
   xSemaphoreTake(g_snapMutex, portMAX_DELAY);
   const ble::LinkState link = g_snapshot.link;
   xSemaphoreGive(g_snapMutex);
-  bool inhibit = link == ble::LinkState::BindPrompt || g_gesture.state() != ui::AcUi::Idle || !g_sleepEnabled;
+  bool inhibit = link == ble::LinkState::BindPrompt || g_gesture.state() != ui::AcUi::Idle || !g_sleepEnabled ||
+                 ui::screenKeepsAwake();  // the clock screen is showing
 #if STAY_AWAKE_ON_USB_HOST
   inhibit = inhibit || board::usbHostConnected();
 #endif
@@ -341,7 +342,11 @@ extern "C" void app_main() {
       store::saveSleepEnabled(enabled);
       ESP_LOGI(TAG, "setting: sleep %s", enabled ? "on" : "off");
     };
-    ui::screenCreate(g_gesture, std::move(scb), g_sleepEnabled);
+    scb.onClockNight = [](bool night) {
+      store::saveClockNight(night);
+      ESP_LOGI(TAG, "setting: clock %s mode", night ? "night" : "day");
+    };
+    ui::screenCreate(g_gesture, std::move(scb), g_sleepEnabled, store::loadClockNight());
     lv_timer_create(uiRenderTimer, timing::UI_TICK_MS, nullptr);
     if (board::lvTouch()) lv_indev_add_event_cb(board::lvTouch(), onTouchPressed, LV_EVENT_PRESSED, nullptr);
   }
