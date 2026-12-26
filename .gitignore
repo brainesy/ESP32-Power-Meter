@@ -5,9 +5,12 @@ managed_components/
 dependencies.lock
 sdkconfig.esp32c3
 sdkconfig.waveshare43
+sdkconfig.amoled241
 .idea/
 .vscode/
 *.iml
 .superpowers/
 # Left over from the removed Wi-Fi clock: may still hold a network password.
 src/local_config.hpp
+# The SmartShunt encryption key.
+src/secrets.hpp

@@ -29,6 +29,9 @@ class Central {
   // Low power (gauge asleep): slow connection interval and a sparse scan.
   // Safe to call repeatedly; re-applies the settings to the current link.
   void setLowPower(bool on);
+  // Keep listening for broadcasts (the SmartShunt's readings) whenever the
+  // gauge is awake, including while it is connected to the S2000.
+  void setBackgroundScan(bool on);
 };
 
 }  // namespace ble

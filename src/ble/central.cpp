@@ -16,6 +16,8 @@
 
 #include "ble/phone_time.hpp"
 #include "config.hpp"
+#include "esp_timer.h"
+#include "victron/shunt_link.hpp"
 
 namespace ble {
 
@@ -41,21 +43,44 @@ uint16_t g_telEndHandle = 0;
 bool g_ready = false;
 bool g_synced = false;
 bool g_lowPower = false;
+bool g_solixScan = false;   // looking for the S2000
+bool g_background = false;  // listening for broadcasts while awake
+bool g_connecting = false;  // a connection attempt is in progress: no scanning
+// What the radio is doing now: not scanning, scanning for the S2000, the same
+// while also taking every repeat of every broadcast, or only listening.
+enum class Scan { None, Solix, SolixAll, Listen };
+Scan g_scan = Scan::None;
 
 int gapEvent(struct ble_gap_event* ev, void* arg);
 
-void beginScan() {
+// Starts, changes or stops scanning to match what is wanted.
+void applyScan() {
   if (!g_synced) return;
+  const bool listen = g_background && !g_lowPower;
+  Scan want = Scan::None;
+  if (g_connecting) want = Scan::None;
+  else if (g_solixScan) want = listen ? Scan::SolixAll : Scan::Solix;
+  else if (listen) want = Scan::Listen;
+  if (want == g_scan && (want == Scan::None || ble_gap_disc_active())) return;
+  if (ble_gap_disc_active()) ble_gap_disc_cancel();
+  g_scan = Scan::None;
+  if (want == Scan::None) return;
   // Extended discovery reports both legacy and BLE 5 extended advertisements.
   struct ble_gap_ext_disc_params p = {};
-  p.passive = 0;  // active: the UUID or name may live in the scan response
-  // Awake: listen 30 ms in every 50 ms. Asleep: 30 ms in every 1.28 s, which
-  // still catches the S2000 (it advertises several times a second) within a
-  // few seconds but leaves the radio off 98 % of the time.
-  p.itvl = g_lowPower ? 0x800 : 0x50;
+  // Looking for the S2000 is active: its UUID or name may live in the scan
+  // response. Only listening is passive.
+  p.passive = want == Scan::Listen ? 1 : 0;
+  // Awake: listen 30 ms in every 50 ms (60 ms when only listening). Asleep:
+  // 30 ms in every 1.28 s, which still catches the S2000 (it advertises
+  // several times a second) within a few seconds but leaves the radio off
+  // 98 % of the time.
+  p.itvl = g_lowPower ? 0x800 : (want == Scan::Listen ? 0x60 : 0x50);
   p.window = 0x30;
-  int rc = ble_gap_ext_disc(g_ownAddrType, 0, 0, 1, 0, 0, &p, nullptr, gapEvent, nullptr);
-  if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "ble_gap_ext_disc rc=%d", rc);
+  // Repeats of a broadcast are wanted when listening: each carries new readings.
+  const uint8_t filterRepeats = want == Scan::Solix ? 1 : 0;
+  int rc = ble_gap_ext_disc(g_ownAddrType, 0, 0, filterRepeats, 0, 0, &p, nullptr, gapEvent, nullptr);
+  if (rc == 0) g_scan = want;
+  else if (rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "ble_gap_ext_disc rc=%d", rc);
 }
 
 // True when an advertisement looks like an Anker SOLIX device.
@@ -78,6 +103,11 @@ bool looksLikeSolix(const struct ble_hs_adv_fields& f, const std::string& name) 
 void onAdvert(const ble_addr_t& addr, int8_t rssi, int kind, const uint8_t* data, uint8_t len) {
   struct ble_hs_adv_fields f;
   if (ble_hs_adv_parse_fields(&f, data, len) != 0) return;
+  if (g_background && f.mfg_data_len >= 3 && f.mfg_data[0] == 0xE1 && f.mfg_data[1] == 0x02) {
+    victron::shuntOnAdvert(addr.val, rssi, f.mfg_data, f.mfg_data_len);
+    return;
+  }
+  if (!g_solixScan) return;
   std::string name(reinterpret_cast<const char*>(f.name), f.name_len);
 #if LOG_ALL_ADVERTS
   {
@@ -92,6 +122,12 @@ void onAdvert(const ble_addr_t& addr, int8_t rssi, int kind, const uint8_t* data
   }
 #endif
   if (!looksLikeSolix(f, name)) return;
+  // With repeats unfiltered the S2000 is heard many times before the
+  // connection attempt stops the scan; report it once a second at most.
+  static int64_t reportedAt = 0;
+  const int64_t now = esp_timer_get_time();
+  if (reportedAt != 0 && now - reportedAt < 1000 * 1000) return;
+  reportedAt = now;
   ESP_LOGI(TAG, "found %02x:%02x:%02x:%02x:%02x:%02x type=%d rssi=%d name='%s'", addr.val[5], addr.val[4],
            addr.val[3], addr.val[2], addr.val[1], addr.val[0], addr.type, rssi, name.c_str());
   if (g_cb.onFound) g_cb.onFound(addr.val, addr.type, name);
@@ -195,6 +231,8 @@ int gapEvent(struct ble_gap_event* ev, void*) {
       onAdvert(ev->ext_disc.addr, ev->ext_disc.rssi, ev->ext_disc.props, ev->ext_disc.data, ev->ext_disc.length_data);
       return 0;
     case BLE_GAP_EVENT_CONNECT:
+      g_connecting = false;
+      applyScan();
       if (ev->connect.status == 0) {
         g_conn = ev->connect.conn_handle;
         ESP_LOGI(TAG, "gap connected handle=%u", g_conn);
@@ -209,6 +247,7 @@ int gapEvent(struct ble_gap_event* ev, void*) {
       ESP_LOGI(TAG, "disconnected reason=%d", ev->disconnect.reason);
       resetConn();
       if (g_cb.onDisconnected) g_cb.onDisconnected();
+      applyScan();
       return 0;
     case BLE_GAP_EVENT_CONN_UPDATE: {
       struct ble_gap_conn_desc d;
@@ -242,11 +281,14 @@ void onSync() {
   g_synced = true;
   ESP_LOGI(TAG, "nimble synced, own addr type %d", g_ownAddrType);
   phoneTimeOnSync(g_ownAddrType);
+  applyScan();
 }
 
 void onReset(int reason) {
   ESP_LOGW(TAG, "nimble reset reason=%d", reason);
   g_synced = false;
+  g_scan = Scan::None;
+  g_connecting = false;
 }
 
 void hostTask(void*) {
@@ -264,21 +306,33 @@ void Central::init(CentralCallbacks cb) {
   nimble_port_freertos_init(hostTask);
 }
 
-void Central::startScan() { beginScan(); }
+void Central::startScan() {
+  g_solixScan = true;
+  applyScan();
+}
 
 void Central::stopScan() {
-  int rc = ble_gap_disc_cancel();
-  if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGD(TAG, "disc_cancel rc=%d", rc);
+  g_solixScan = false;
+  applyScan();
+}
+
+void Central::setBackgroundScan(bool on) {
+  g_background = on;
+  applyScan();
 }
 
 void Central::connect(const uint8_t addr[6], uint8_t type) {
-  ble_gap_disc_cancel();
+  g_solixScan = false;
+  g_connecting = true;
+  applyScan();
   ble_addr_t peer;
   peer.type = type;
   memcpy(peer.val, addr, 6);
   int rc = ble_gap_connect(g_ownAddrType, &peer, 30000, nullptr, gapEvent, nullptr);
   if (rc != 0) {
     ESP_LOGW(TAG, "ble_gap_connect rc=%d", rc);
+    g_connecting = false;
+    applyScan();
     if (g_cb.onDisconnected) g_cb.onDisconnected();
   }
 }
@@ -301,10 +355,7 @@ bool Central::write(const solix::Bytes& packet) {
 void Central::setLowPower(bool on) {
   const bool changed = g_lowPower != on;
   g_lowPower = on;
-  if (changed && ble_gap_disc_active()) {
-    ble_gap_disc_cancel();
-    beginScan();
-  }
+  if (changed) applyScan();
   if (g_conn == BLE_HS_CONN_HANDLE_NONE) return;
   // Connection interval in 1.25 ms units, supervision timeout in 10 ms units.
   struct ble_gap_upd_params p = {};

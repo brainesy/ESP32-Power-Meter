@@ -1,4 +1,5 @@
 #ifndef HOST_TEST
+#include "victron/shunt_link.hpp"
 #include "ui/screen.hpp"
 
 #include <atomic>
@@ -220,6 +221,105 @@ void clockApplyMode() {
 
 void clockRender(const Snapshot& s);
 
+// The SmartShunt screen (wide screens only): a swipe right on the gauge shows
+// it and a swipe left goes back. Six readings from a Victron SmartShunt, which
+// the Bluetooth side picks up from the shunt's broadcasts.
+lv_obj_t* g_shunt = nullptr;  // null on the round panel
+lv_obj_t *g_shuntStatus, *g_shuntVal[6];
+std::string g_shuntShown[7];
+uint32_t g_shuntColor[6];
+bool g_shuntOpen = false;
+
+void shuntRender() {
+  if (!g_shunt || !g_shuntOpen) return;
+  victron::Reading r;
+  const victron::ShuntState st = victron::shuntStatus(r);
+  const bool live = st == victron::ShuntState::Live;
+  if (!live) r = victron::Reading{};  // readings that have stopped arriving are not shown
+  const char* status = "";
+  switch (st) {
+    case victron::ShuntState::NotSeen: status = "Searching"; break;
+    case victron::ShuntState::NoKey: status = "Found: key needed"; break;
+    case victron::ShuntState::WrongKey: status = "Key does not match"; break;
+    case victron::ShuntState::Stale: status = "No signal"; break;
+    case victron::ShuntState::Live: break;
+  }
+  // Charging in green, discharging in amber, as on the gauge.
+  uint32_t flow = C_TEXT;
+  if (r.milliamps && *r.milliamps > 50) flow = C_GREEN;
+  else if (r.milliamps && *r.milliamps < -50) flow = C_AMBER;
+  const std::string text[6] = {victron::formatSoc(r),   victron::formatVolts(r),    victron::formatAmps(r),
+                               victron::formatPower(r), victron::formatConsumed(r), victron::formatRemaining(r)};
+  for (int i = 0; i < 6; ++i) {
+    if (text[i] != g_shuntShown[i]) {
+      g_shuntShown[i] = text[i];
+      lv_label_set_text(g_shuntVal[i], text[i].c_str());
+    }
+    const uint32_t color = (i == 2 || i == 3) ? flow : C_TEXT;
+    if (color != g_shuntColor[i]) {
+      g_shuntColor[i] = color;
+      lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(color), 0);
+    }
+  }
+  if (g_shuntShown[6] != status) {
+    g_shuntShown[6] = status;
+    lv_label_set_text(g_shuntStatus, status);
+  }
+}
+
+void shuntShow(bool open) {
+  if (!g_shunt || open == g_shuntOpen) return;
+  g_shuntOpen = open;
+  if (open) shuntRender();  // filled in before it is shown
+  lv_obj_set_hidden(g_shunt, !open);
+}
+
+void shuntCreate(lv_obj_t* screen) {
+#if UI_SCALE == 2
+  g_shunt = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_shunt);
+  lv_obj_set_size(g_shunt, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(g_shunt, lv_color_hex(C_BG), 0);
+  lv_obj_set_style_bg_opa(g_shunt, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(g_shunt, false);
+  lv_obj_set_clickable(g_shunt, true);  // nothing underneath can be pressed
+
+  lv_obj_t* title = lv_label_create(g_shunt);
+  lv_obj_set_style_text_font(title, F14, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(C_MUTED), 0);
+  lv_label_set_text(title, "SmartShunt");
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 16, K * 10);
+  g_shuntStatus = lv_label_create(g_shunt);
+  lv_obj_set_style_text_font(g_shuntStatus, F12, 0);
+  lv_obj_set_style_text_color(g_shuntStatus, lv_color_hex(C_AMBER), 0);
+  lv_label_set_text(g_shuntStatus, "");
+  lv_obj_align(g_shuntStatus, LV_ALIGN_TOP_RIGHT, K * -16, K * 12);
+
+  // Two columns of three readings: a small name above a large value.
+  static const char* const NAMES[6] = {"State of charge", "Voltage", "Current", "Power", "Consumed", "Remaining"};
+  const int width = lv_display_get_horizontal_resolution(nullptr);
+  const int top = K * 44, rowHeight = (K * 240 - top - K * 4) / 3;
+  for (int i = 0; i < 6; ++i) {
+    const int x = (i % 2) * width / 2 + K * 16, y = top + (i / 2) * rowHeight;
+    lv_obj_t* name = lv_label_create(g_shunt);
+    lv_obj_set_style_text_font(name, F12, 0);
+    lv_obj_set_style_text_color(name, lv_color_hex(C_MUTED), 0);
+    lv_label_set_text(name, NAMES[i]);
+    lv_obj_set_pos(name, x, y);
+    g_shuntVal[i] = lv_label_create(g_shunt);
+    lv_obj_set_style_text_font(g_shuntVal[i], F26, 0);
+    lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(C_TEXT), 0);
+    g_shuntColor[i] = C_TEXT;
+    lv_label_set_text(g_shuntVal[i], "--");
+    g_shuntShown[i] = "--";
+    lv_obj_set_pos(g_shuntVal[i], x, y + K * 15);
+  }
+  lv_obj_set_hidden(g_shunt, true);
+#else
+  (void)screen;
+#endif
+}
+
 void clockShow(bool open) {
   if (!g_clock || open == g_clockOpen) return;
   g_clockOpen = open;
@@ -236,16 +336,21 @@ void onNightSwitch(lv_event_t*) {
   if (g_cb.onClockNight) g_cb.onClockNight(g_clockNight);
 }
 
-// Wide screens: swipe left on the gauge for the clock, right to come back.
+// Wide screens: the SmartShunt, the gauge and the clock sit side by side.
+// Swipe left on the gauge for the clock and right for the SmartShunt; the
+// opposite swipe comes back.
 void onWideGesture(lv_event_t*) {
   if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
   if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
   g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
+  const bool canLeave = !g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt;
   if (dir == LV_DIR_RIGHT) {
-    clockShow(false);
-  } else if (!g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt) {
-    clockShow(true);
+    if (g_clockOpen) clockShow(false);
+    else if (canLeave) shuntShow(true);
+  } else {
+    if (g_shuntOpen) shuntShow(false);
+    else if (canLeave) clockShow(true);
   }
 }
 
@@ -830,7 +935,8 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, boo
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
-    clockCreate(screen, clockNight);  // last, so it covers everything else
+    shuntCreate(screen);
+    clockCreate(screen, clockNight);  // last, so they cover everything else
   }
 }
 
@@ -847,6 +953,8 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
 
   clockRender(s);
+  if (s.link == LinkState::BindPrompt) shuntShow(false);  // the gauge needs an answer
+  shuntRender();
 
   if (g_tempBox) {
     const bool show = connected && s.t && s.t->temperatureC;

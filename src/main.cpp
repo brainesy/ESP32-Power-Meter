@@ -25,6 +25,7 @@
 #include "ui/ac_gesture.hpp"
 #include "ui/model.hpp"
 #include "ui/screen.hpp"
+#include "victron/shunt_link.hpp"
 
 #include "freertos/semphr.h"
 
@@ -372,6 +373,11 @@ extern "C" void app_main() {
   cb.onDisconnected = [] { post(ble::Event::Disconnected); };
   cb.onNotify = [](const solix::Bytes& b) { post(ble::Event::Packet, b); };
   g_central.init(std::move(cb));
+#ifdef BOARD_ESP32S3
+  // The boards with room for the SmartShunt screen listen for its broadcasts.
+  victron::shuntInit();
+  g_central.setBackgroundScan(true);
+#endif
 
   xTaskCreate(linkTask, "link", 8192, nullptr, 5, nullptr);
 
