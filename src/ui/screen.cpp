@@ -379,9 +379,10 @@ lv_obj_t* makeCaravanIcon(lv_obj_t* parent) {
 // and a row of sockets low down.
 lv_obj_t* makeStationIcon(lv_obj_t* parent) {
   lv_obj_t* box = iconBox(parent);
-  iconShape(box, 2, 1, 28, 42, 5, false);   // case
-  iconShape(box, 8, 8, 16, 11, 2, false);   // display
-  iconShape(box, 9, 30, 14, 4, 2, true);    // sockets
+  lv_obj_set_height(box, 52);  // taller than the caravan; it grows upwards
+  iconShape(box, 2, 1, 34, 50, 6, false);   // case
+  iconShape(box, 9, 9, 20, 13, 2, false);   // display
+  iconShape(box, 11, 36, 16, 5, 2, true);   // sockets
   return box;
 }
 
@@ -517,18 +518,137 @@ void onNightSwitch(lv_event_t*) {
   if (g_cb.onClockNight) g_cb.onClockNight(g_clockNight);
 }
 
+// Everything the S2000 reports (wide screens only): a swipe up on its gauge
+// shows this list and a swipe down goes back.
+lv_obj_t* g_stats = nullptr;  // null on the round panel
+lv_obj_t *g_statsStatus, *g_statsSerial, *g_statsVal[12];
+std::string g_statsShown[14];
+uint32_t g_statsTimeColor = 0;
+bool g_statsOpen = false;
+
+void statsText(int slot, lv_obj_t* label, const std::string& text) {
+  if (text == g_statsShown[slot]) return;
+  g_statsShown[slot] = text;
+  lv_label_set_text(label, text.c_str());
+}
+
+void statsRender(const Snapshot& s) {
+  if (!g_stats || !g_statsOpen) return;
+  const bool connected = s.link == LinkState::Live || s.link == LinkState::BoundElsewhere;
+  // Readings from a link that has gone are not shown.
+  const solix::Telemetry t = connected && s.t ? *s.t : solix::Telemetry{};
+  const auto percent = [](std::optional<uint8_t> v) { return v ? std::to_string(*v) + "%" : std::string("--"); };
+  // A switched output shows "Off" in place of its watts.
+  const auto output = [](std::optional<bool> on, std::optional<uint16_t> w) {
+    return on && !*on ? std::string("Off") : formatWatts(w);
+  };
+  std::string temp = "--", limits = "--", mains = "--";
+  if (t.temperatureC) temp = std::to_string(static_cast<int>(*t.temperatureC)) + "\xc2\xb0""C";
+  if (t.socMin && t.socMax) limits = std::to_string(*t.socMin) + "-" + std::to_string(*t.socMax) + "%";
+  if (t.acInputConnected) mains = *t.acInputConnected ? "Yes" : "No";
+  const std::string text[12] = {
+      percent(t.soc),          percent(t.health),                 temp,
+      formatTimeRemaining(t.timeRemainingTenths, t.charging), limits, mains,
+      formatWatts(t.acInW),    formatWatts(t.solarInW),           formatWatts(t.inputW()),
+      output(t.acOutputOn, t.acOutW), output(t.usbOutputOn, t.usbW), formatWatts(t.outputW())};
+  for (int i = 0; i < 12; ++i) statsText(i, g_statsVal[i], text[i]);
+  // Time to full in green and time to empty in amber, as on the gauge.
+  const uint32_t timeColor = t.charging == solix::ChargingStatus::Charging
+                                 ? C_GREEN
+                                 : (t.charging == solix::ChargingStatus::Discharging ? C_AMBER : C_TEXT);
+  if (timeColor != g_statsTimeColor) {
+    g_statsTimeColor = timeColor;
+    lv_obj_set_style_text_color(g_statsVal[3], lv_color_hex(timeColor), 0);
+  }
+  const char* status = "Not connected";
+  if (connected) {
+    switch (t.charging) {
+      case solix::ChargingStatus::Charging: status = "Charging"; break;
+      case solix::ChargingStatus::Discharging: status = "Discharging"; break;
+      case solix::ChargingStatus::Idle: status = "Idle"; break;
+      default: status = ""; break;
+    }
+  }
+  statsText(12, g_statsStatus, status);
+  statsText(13, g_statsSerial, t.serial);
+}
+
+void statsShow(bool open) {
+  if (!g_stats || open == g_statsOpen) return;
+  g_statsOpen = open;
+  if (open && g_haveLast) statsRender(g_last);  // filled in before it is shown
+  lv_obj_set_hidden(g_stats, !open);
+}
+
+void statsCreate(lv_obj_t* screen) {
+#if UI_SCALE == 2
+  g_stats = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_stats);
+  lv_obj_set_size(g_stats, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(g_stats, lv_color_hex(C_BG), 0);
+  lv_obj_set_style_bg_opa(g_stats, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(g_stats, false);
+  lv_obj_set_clickable(g_stats, true);  // nothing underneath can be pressed
+  const auto small = [](lv_obj_t* parent, uint32_t color, const char* text) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, F12, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, text);
+    return l;
+  };
+  lv_obj_t* title = small(g_stats, C_MUTED, "S2000");
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
+  g_statsSerial = small(g_stats, C_GREY, "");
+  lv_obj_align(g_statsSerial, LV_ALIGN_TOP_LEFT, K * 62, K * 11);
+  g_statsStatus = small(g_stats, C_MUTED, "");
+  lv_obj_align(g_statsStatus, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
+
+  // Three columns of four readings: a small name above the value.
+  static const char* const NAMES[12] = {"Battery", "Health",   "Temperature", "Remaining", "Charge limits", "Mains connected",
+                                        "AC in",   "Solar in", "Total in",    "AC out",    "USB out",       "Total out"};
+  const int width = lv_display_get_horizontal_resolution(nullptr);
+  const int top = K * 40, rowHeight = (K * 240 - top - K * 4) / 4;
+  for (int i = 0; i < 12; ++i) {
+    const int x = (i % 3) * (width - K * 12) / 3 + K * 12, y = top + (i / 3) * rowHeight;
+    lv_obj_t* name = small(g_stats, C_MUTED, NAMES[i]);
+    lv_obj_set_pos(name, x, y);
+    g_statsVal[i] = lv_label_create(g_stats);
+    lv_obj_set_style_text_font(g_statsVal[i], F20, 0);
+    // Power coming in is green and power going out amber, as on the gauge.
+    const uint32_t color = i >= 9 ? C_AMBER : (i >= 6 ? C_GREEN : C_TEXT);
+    lv_obj_set_style_text_color(g_statsVal[i], lv_color_hex(color), 0);
+    lv_label_set_text(g_statsVal[i], "");
+    lv_obj_set_pos(g_statsVal[i], x, y + K * 15);
+  }
+  g_statsTimeColor = C_TEXT;
+  lv_obj_set_hidden(g_stats, true);
+#else
+  (void)screen;
+#endif
+}
+
 // Wide screens: the SmartShunt, the gauge and the clock sit side by side.
 // Swipe left on the gauge for the clock and right for the SmartShunt; the
-// opposite swipe comes back. On the SmartShunt's gauge a swipe up shows its
+// opposite swipe comes back. On either gauge a swipe up shows that battery's
 // list of readings and a swipe down hides it.
 void onWideGesture(lv_event_t*) {
   if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
   if (dir == LV_DIR_TOP || dir == LV_DIR_BOTTOM) {
-    if (g_shuntOpen && !g_settingsOpen) shuntStatsShow(dir == LV_DIR_TOP);
+    const bool up = dir == LV_DIR_TOP;
+    if (g_settingsOpen || g_clockOpen) return;
+    if (g_shuntOpen) {
+      shuntStatsShow(up);
+    } else if (!up) {
+      statsShow(false);
+    } else if (g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt) {
+      g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
+      statsShow(true);
+    }
     return;
   }
   if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+  if (g_statsOpen) return;  // a swipe down leaves the list
   g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
   const bool canLeave = !g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt;
   if (dir == LV_DIR_RIGHT) {
@@ -1125,6 +1245,7 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, boo
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
     shuntCreate(screen, scr);
+    statsCreate(screen);
     clockCreate(screen, clockNight);  // last, so they cover everything else
   }
 }
@@ -1142,8 +1263,12 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   if (g_settingsOpen && (s.backlightDimmed || s.link == LinkState::BindPrompt)) settingsShow(false, false);
 
   clockRender(s);
-  if (s.link == LinkState::BindPrompt) shuntShow(false);  // the gauge needs an answer
+  if (s.link == LinkState::BindPrompt) {  // the gauge needs an answer
+    shuntShow(false);
+    statsShow(false);
+  }
   shuntRender();
+  statsRender(s);
 
   if (g_tempBox) {
     const bool show = connected && s.t && s.t->temperatureC && !g_shuntOpen;
