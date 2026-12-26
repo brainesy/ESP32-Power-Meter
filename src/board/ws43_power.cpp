@@ -1,5 +1,5 @@
-#if !defined(HOST_TEST) && defined(BOARD_WAVESHARE_43)
-// Waveshare ESP32-S3-Touch-LCD-4.3: light sleep while the screen is off.
+#if !defined(HOST_TEST) && defined(BOARD_ESP32S3)
+// Both ESP32-S3 boards (Waveshare LCD-4.3 and AMOLED-2.41): light sleep while the screen is off.
 // displaySleep() shuts the panel down first (it needs the chip running);
 // here a power-management lock keeps the chip awake the rest of the time.
 // There is no wake interrupt: the tick polls the touch chip while asleep.

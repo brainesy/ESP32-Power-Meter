@@ -1,4 +1,4 @@
-#if !defined(HOST_TEST) && !defined(BOARD_WAVESHARE_43)
+#if !defined(HOST_TEST) && !defined(BOARD_ESP32S3)
 #include "board/display.hpp"
 
 #include "driver/spi_master.h"

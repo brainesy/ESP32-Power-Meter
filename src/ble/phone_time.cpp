@@ -1,7 +1,7 @@
 #ifndef HOST_TEST
 #include "ble/phone_time.hpp"
 
-#ifdef BOARD_WAVESHARE_43
+#ifdef BOARD_ESP32S3
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "host/ble_gap.h"

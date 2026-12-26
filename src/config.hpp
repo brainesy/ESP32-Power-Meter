@@ -31,6 +31,32 @@ constexpr int H_RES = 800, V_RES = 480;
 // into the panel's 800 columns so that circles stay round.
 constexpr int UI_W = 846, UI_H = 480;
 }  // namespace panel
+#elif defined(BOARD_WAVESHARE_AMOLED_241)
+// Board: Waveshare ESP32-S3-Touch-AMOLED-2.41, hardware revision 2
+// (ESP32-S3R8, 450x600 RM690B0 AMOLED over QSPI, FT6336 touch, TCA9554 I/O
+// expander). Used on its side, 600 wide.
+namespace pins {
+constexpr int LCD_CS = 9;
+constexpr int LCD_SCLK = 10;
+constexpr int LCD_D0 = 11, LCD_D1 = 12, LCD_D2 = 13, LCD_D3 = 14;
+constexpr int LCD_TE = 21;
+constexpr int TOUCH_SDA = 47;
+constexpr int TOUCH_SCL = 48;
+constexpr int TOUCH_INT = 3;
+// High keeps the board powered from its battery.
+constexpr int BATTERY_HOLD = 16;
+// I/O expander outputs (bit numbers): display reset, touch reset.
+constexpr int EX_LCD_RST = 0;
+constexpr int EX_TOUCH_RST = 1;
+}  // namespace pins
+// The same double-size layout as the 4.3 inch board, which needs 480 rows.
+// LVGL draws on a 640x480 canvas that is shrunk by 15/16 each way to fit the
+// panel's 600x450.
+#define UI_SCALE 2
+namespace panel {
+constexpr int H_RES = 600, V_RES = 450;
+constexpr int UI_W = 640, UI_H = 480;
+}  // namespace panel
 #else
 // Board: JCZN ESP32-2424S012 (ESP32-C3-MINI-1U, GC9A01 240x240, CST816D touch)
 namespace pins {

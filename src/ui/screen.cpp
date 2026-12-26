@@ -16,6 +16,7 @@
 LV_FONT_DECLARE(font_montserrat_52)
 LV_FONT_DECLARE(font_montserrat_96_digits)
 LV_FONT_DECLARE(font_montserrat_240_time)
+LV_FONT_DECLARE(font_montserrat_176_time)
 #endif
 
 namespace ui {
@@ -259,7 +260,9 @@ void clockCreate(lv_obj_t* screen, bool night) {
   lv_obj_set_clickable(g_clock, true);  // nothing underneath can be pressed
 
   g_clockTime = lv_label_create(g_clock);
-  lv_obj_set_style_text_font(g_clockTime, &font_montserrat_240_time, 0);
+  // The largest digits that leave room for "am"/"pm" beside them.
+  const bool roomy = lv_display_get_horizontal_resolution(nullptr) >= 800;
+  lv_obj_set_style_text_font(g_clockTime, roomy ? &font_montserrat_240_time : &font_montserrat_176_time, 0);
   lv_label_set_text(g_clockTime, "");
   g_clockAmPm = lv_label_create(g_clock);
   lv_obj_set_style_text_font(g_clockAmPm, F26, 0);
