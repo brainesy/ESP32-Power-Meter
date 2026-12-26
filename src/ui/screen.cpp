@@ -221,14 +221,28 @@ void clockApplyMode() {
 
 void clockRender(const Snapshot& s);
 
-// The SmartShunt screen (wide screens only): a swipe right on the gauge shows
-// it and a swipe left goes back. Six readings from a Victron SmartShunt, which
-// the Bluetooth side picks up from the shunt's broadcasts.
+// The SmartShunt screens (wide screens only), for a Victron SmartShunt whose
+// readings the Bluetooth side picks up from its broadcasts. A swipe right on
+// the gauge swaps it for a second gauge in the same style: a ring for the
+// state of charge, the percentage, and watts in and out. The corners keep the
+// time and the settings cog; an icon in the bottom left says which battery is
+// showing (a power station for the S2000, a caravan for the SmartShunt). A
+// swipe up shows every reading as a list; a swipe down goes back. A swipe
+// left returns to the S2000's gauge.
 lv_obj_t* g_shunt = nullptr;  // null on the round panel
-lv_obj_t *g_shuntStatus, *g_shuntVal[6];
-std::string g_shuntShown[7];
-uint32_t g_shuntColor[6];
-bool g_shuntOpen = false;
+lv_obj_t *g_shuntStats, *g_shuntStatus, *g_shuntStatsStatus, *g_shuntVal[6];
+lv_obj_t *g_shuntArc, *g_shuntSoc, *g_shuntPct, *g_shuntTime, *g_shuntIn, *g_shuntOut, *g_shuntVolts;
+std::string g_shuntShown[13];
+lv_obj_t *g_iconS2000 = nullptr, *g_iconCaravan = nullptr;
+uint32_t g_shuntColor[6], g_shuntRing = 0;
+int g_shuntArcValue = -1, g_shuntIdle = -1;
+bool g_shuntOpen = false, g_shuntStatsOpen = false;
+
+void shuntText(int slot, lv_obj_t* label, const std::string& text) {
+  if (text == g_shuntShown[slot]) return;
+  g_shuntShown[slot] = text;
+  lv_label_set_text(label, text.c_str());
+}
 
 void shuntRender() {
   if (!g_shunt || !g_shuntOpen) return;
@@ -244,69 +258,235 @@ void shuntRender() {
     case victron::ShuntState::Stale: status = "No signal"; break;
     case victron::ShuntState::Live: break;
   }
-  // Charging in green, discharging in amber, as on the gauge.
-  uint32_t flow = C_TEXT;
-  if (r.milliamps && *r.milliamps > 50) flow = C_GREEN;
-  else if (r.milliamps && *r.milliamps < -50) flow = C_AMBER;
-  const std::string text[6] = {victron::formatSoc(r),   victron::formatVolts(r),    victron::formatAmps(r),
-                               victron::formatPower(r), victron::formatConsumed(r), victron::formatRemaining(r)};
-  for (int i = 0; i < 6; ++i) {
-    if (text[i] != g_shuntShown[i]) {
-      g_shuntShown[i] = text[i];
-      lv_label_set_text(g_shuntVal[i], text[i].c_str());
+  shuntText(6, g_shuntStatus, status);
+  shuntText(7, g_shuntStatsStatus, status);
+  // Charging in green, discharging in amber, as on the S2000's gauge.
+  const bool charging = r.milliamps && *r.milliamps > 50, discharging = r.milliamps && *r.milliamps < -50;
+
+  if (g_shuntStatsOpen) {
+    const uint32_t flow = charging ? C_GREEN : (discharging ? C_AMBER : C_TEXT);
+    const std::string text[6] = {victron::formatSoc(r),   victron::formatVolts(r),    victron::formatAmps(r),
+                                 victron::formatPower(r), victron::formatConsumed(r), victron::formatRemaining(r)};
+    for (int i = 0; i < 6; ++i) {
+      shuntText(i, g_shuntVal[i], text[i]);
+      const uint32_t color = (i == 2 || i == 3) ? flow : C_TEXT;
+      if (color != g_shuntColor[i]) {
+        g_shuntColor[i] = color;
+        lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(color), 0);
+      }
     }
-    const uint32_t color = (i == 2 || i == 3) ? flow : C_TEXT;
-    if (color != g_shuntColor[i]) {
-      g_shuntColor[i] = color;
-      lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(color), 0);
-    }
+    return;
   }
-  if (g_shuntShown[6] != status) {
-    g_shuntShown[6] = status;
-    lv_label_set_text(g_shuntStatus, status);
+
+  // The gauge. The ring and the big number show whole percent.
+  const int soc = r.socTenths ? (*r.socTenths + 5) / 10 : -1;
+  if (soc != g_shuntArcValue) {
+    g_shuntArcValue = soc;
+    lv_arc_set_value(g_shuntArc, soc < 0 ? 0 : soc);
   }
+  const uint32_t ring = !live ? C_GREY : (charging ? C_GREEN : (discharging ? C_AMBER : C_BLUE));
+  if (ring != g_shuntRing) {
+    g_shuntRing = ring;
+    lv_obj_set_style_arc_color(g_shuntArc, lv_color_hex(ring), LV_PART_INDICATOR);
+  }
+  const std::string socText = soc < 0 ? "--" : std::to_string(soc);
+  if (socText != g_shuntShown[8]) {
+    shuntText(8, g_shuntSoc, socText);
+    lv_obj_update_layout(g_shuntSoc);
+    lv_obj_align_to(g_shuntPct, g_shuntSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 2, K * -8);
+  }
+  // Time to empty, only while there is one. Without it the percentage moves
+  // down into the space, as on the S2000's gauge.
+  const int idle = r.minutesLeft ? 0 : 1;
+  if (idle != g_shuntIdle) {
+    g_shuntIdle = idle;
+    lv_obj_set_hidden(g_shuntTime, idle);
+    lv_obj_align(g_shuntSoc, LV_ALIGN_TOP_MID, K * -8, K * (SOC_Y + (idle ? IDLE_SHIFT_Y : 0)));
+    lv_obj_update_layout(g_shuntSoc);
+    lv_obj_align_to(g_shuntPct, g_shuntSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 2, K * -8);
+  }
+  shuntText(9, g_shuntTime, r.minutesLeft ? victron::formatRemaining(r) : "");
+  const auto watts = victron::powerWatts(r);
+  shuntText(10, g_shuntIn, !watts ? "-- W" : std::to_string(*watts > 0 ? *watts : 0) + " W");
+  shuntText(11, g_shuntOut, !watts ? "-- W" : std::to_string(*watts < 0 ? -*watts : 0) + " W");
+  shuntText(12, g_shuntVolts, r.centivolts ? victron::formatVolts(r) : "");
+}
+
+void shuntStatsShow(bool open) {
+  if (!g_shunt || open == g_shuntStatsOpen) return;
+  g_shuntStatsOpen = open;
+  shuntRender();  // filled in before it is shown
+  lv_obj_set_hidden(g_shuntStats, !open);
 }
 
 void shuntShow(bool open) {
   if (!g_shunt || open == g_shuntOpen) return;
+  if (!open) shuntStatsShow(false);
   g_shuntOpen = open;
   if (open) shuntRender();  // filled in before it is shown
   lv_obj_set_hidden(g_shunt, !open);
+  lv_obj_set_hidden(g_shuntStatus, !open);
+  lv_obj_set_hidden(g_iconCaravan, !open);
+  lv_obj_set_hidden(g_iconS2000, open);
+  if (open && g_tempBox) lv_obj_set_hidden(g_tempBox, true);  // that is the S2000's temperature
 }
 
-void shuntCreate(lv_obj_t* screen) {
+// The two icons are outlines drawn in a 64 x 44 box.
+lv_obj_t* iconBox(lv_obj_t* parent) {
+  lv_obj_t* box = lv_obj_create(parent);
+  lv_obj_remove_style_all(box);
+  lv_obj_set_size(box, 64, 44);
+  lv_obj_set_clickable(box, false);
+  lv_obj_align(box, LV_ALIGN_BOTTOM_LEFT, K * 12, K * -9);
+  return box;
+}
+void iconLine(lv_obj_t* box, const lv_point_precise_t* pts, uint32_t n) {
+  lv_obj_t* l = lv_line_create(box);
+  lv_line_set_points(l, pts, n);
+  lv_obj_set_style_line_width(l, 3, 0);
+  lv_obj_set_style_line_rounded(l, true, 0);
+  lv_obj_set_style_line_color(l, lv_color_hex(C_MUTED), 0);
+}
+lv_obj_t* iconShape(lv_obj_t* box, int x, int y, int w, int h, int radius, bool filled) {
+  lv_obj_t* o = lv_obj_create(box);
+  lv_obj_remove_style_all(o);
+  lv_obj_set_pos(o, x, y);
+  lv_obj_set_size(o, w, h);
+  lv_obj_set_style_radius(o, radius, 0);
+  lv_obj_set_style_bg_color(o, lv_color_hex(filled ? C_MUTED : C_BG), 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  if (!filled) {
+    lv_obj_set_style_border_width(o, 3, 0);
+    lv_obj_set_style_border_color(o, lv_color_hex(C_MUTED), 0);
+  }
+  lv_obj_set_clickable(o, false);
+  return o;
+}
+
+// A caravan from the side: body, window, wheel and tow bar.
+lv_obj_t* makeCaravanIcon(lv_obj_t* parent) {
+  static const lv_point_precise_t BODY[] = {{4, 30}, {4, 10}, {8, 6}, {40, 6}, {50, 16}, {50, 30}, {4, 30}};
+  static const lv_point_precise_t TOWBAR[] = {{50, 28}, {62, 28}, {62, 33}};
+  lv_obj_t* box = iconBox(parent);
+  iconLine(box, BODY, 7);
+  iconLine(box, TOWBAR, 3);
+  iconShape(box, 12, 12, 14, 9, 2, false);            // window
+  iconShape(box, 20, 24, 14, 14, LV_RADIUS_CIRCLE, false);  // wheel
+  return box;
+}
+
+// The S2000 from the front: an upright case with its display near the top
+// and a row of sockets low down.
+lv_obj_t* makeStationIcon(lv_obj_t* parent) {
+  lv_obj_t* box = iconBox(parent);
+  iconShape(box, 2, 1, 28, 42, 5, false);   // case
+  iconShape(box, 8, 8, 16, 11, 2, false);   // display
+  iconShape(box, 9, 30, 14, 4, 2, true);    // sockets
+  return box;
+}
+
+// A full-screen page that covers whatever is under it: the list of readings.
+lv_obj_t* shuntPage(lv_obj_t* parent, lv_obj_t** status) {
+  lv_obj_t* page = lv_obj_create(parent);
+  lv_obj_remove_style_all(page);
+  lv_obj_set_size(page, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(page, lv_color_hex(C_BG), 0);
+  lv_obj_set_style_bg_opa(page, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(page, false);
+  lv_obj_set_clickable(page, true);  // nothing underneath can be pressed
+  lv_obj_t* title = lv_label_create(page);
+  lv_obj_set_style_text_font(title, F12, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(C_MUTED), 0);
+  lv_label_set_text(title, "SmartShunt");
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
+  *status = lv_label_create(page);
+  lv_obj_set_style_text_font(*status, F12, 0);
+  lv_obj_set_style_text_color(*status, lv_color_hex(C_AMBER), 0);
+  lv_label_set_text(*status, "");
+  lv_obj_align(*status, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
+  return page;
+}
+
+lv_obj_t* makeLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t color, int y);
+
+void shuntCreate(lv_obj_t* screen, lv_obj_t* gaugeBox) {
 #if UI_SCALE == 2
-  g_shunt = lv_obj_create(screen);
+  // The gauge: laid out like the S2000's, and covering it. It sits just under
+  // the settings panel, so the cog works on it too.
+  g_shunt = lv_obj_create(gaugeBox);
   lv_obj_remove_style_all(g_shunt);
-  lv_obj_set_size(g_shunt, lv_pct(100), lv_pct(100));
+  lv_obj_set_size(g_shunt, K * 240, K * 240);
   lv_obj_set_style_bg_color(g_shunt, lv_color_hex(C_BG), 0);
   lv_obj_set_style_bg_opa(g_shunt, LV_OPA_COVER, 0);
   lv_obj_set_scrollable(g_shunt, false);
-  lv_obj_set_clickable(g_shunt, true);  // nothing underneath can be pressed
-
-  lv_obj_t* title = lv_label_create(g_shunt);
-  lv_obj_set_style_text_font(title, F14, 0);
-  lv_obj_set_style_text_color(title, lv_color_hex(C_MUTED), 0);
-  lv_label_set_text(title, "SmartShunt");
-  lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 16, K * 10);
-  g_shuntStatus = lv_label_create(g_shunt);
+  lv_obj_set_clickable(g_shunt, true);  // the S2000's gauge underneath cannot be pressed
+  lv_obj_move_to_index(g_shunt, lv_obj_get_index(g_settings));
+  lv_obj_t* box = g_shunt;
+  // In the corners of the screen: which battery this is, and what is wrong
+  // when there are no readings.
+  g_iconS2000 = makeStationIcon(screen);
+  g_iconCaravan = makeCaravanIcon(screen);
+  lv_obj_set_hidden(g_iconCaravan, true);
+  g_shuntStatus = lv_label_create(screen);
   lv_obj_set_style_text_font(g_shuntStatus, F12, 0);
   lv_obj_set_style_text_color(g_shuntStatus, lv_color_hex(C_AMBER), 0);
   lv_label_set_text(g_shuntStatus, "");
-  lv_obj_align(g_shuntStatus, LV_ALIGN_TOP_RIGHT, K * -16, K * 12);
+  lv_obj_align(g_shuntStatus, LV_ALIGN_BOTTOM_RIGHT, K * -12, K * -11);
+  lv_obj_set_hidden(g_shuntStatus, true);
+  g_shuntArc = lv_arc_create(box);
+  lv_obj_set_size(g_shuntArc, K * 236, K * 236);
+  lv_obj_align(g_shuntArc, LV_ALIGN_CENTER, 0, K * 1);
+  lv_arc_set_rotation(g_shuntArc, 270);
+  lv_arc_set_bg_angles(g_shuntArc, 0, 360);
+  lv_arc_set_range(g_shuntArc, 0, 100);
+  lv_arc_set_value(g_shuntArc, 0);
+  lv_obj_remove_style(g_shuntArc, nullptr, LV_PART_KNOB);
+  lv_obj_set_clickable(g_shuntArc, false);
+  lv_obj_set_style_arc_width(g_shuntArc, K * 12, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(g_shuntArc, K * 12, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(g_shuntArc, true, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(g_shuntArc, lv_color_hex(C_PANEL), LV_PART_MAIN);
+  lv_obj_set_style_arc_color(g_shuntArc, lv_color_hex(C_GREY), LV_PART_INDICATOR);
+  g_shuntRing = C_GREY;
 
-  // Two columns of three readings: a small name above a large value.
+  g_shuntSoc = makeLabel(box, F48, C_TEXT, SOC_Y);
+  lv_label_set_text(g_shuntSoc, "--");
+  g_shuntShown[8] = "--";
+  lv_obj_align(g_shuntSoc, LV_ALIGN_TOP_MID, K * -8, K * SOC_Y);
+  g_shuntPct = lv_label_create(box);
+  lv_obj_set_style_text_font(g_shuntPct, F20, 0);
+  lv_obj_set_style_text_color(g_shuntPct, lv_color_hex(C_TEXT), 0);
+  lv_label_set_text(g_shuntPct, "%");
+  lv_obj_align_to(g_shuntPct, g_shuntSoc, LV_ALIGN_OUT_RIGHT_BOTTOM, K * 2, K * -8);
+  g_shuntTime = makeLabel(box, F12, C_AMBER, 112);
+  lv_obj_t* inHdr = makeLabel(box, F12, C_MUTED, 136);
+  lv_obj_align(inHdr, LV_ALIGN_TOP_MID, K * -45, K * 136);
+  lv_label_set_text(inHdr, "IN");
+  lv_obj_t* outHdr = makeLabel(box, F12, C_MUTED, 136);
+  lv_obj_align(outHdr, LV_ALIGN_TOP_MID, K * 45, K * 136);
+  lv_label_set_text(outHdr, "OUT");
+  g_shuntIn = makeLabel(box, F20, C_GREEN, 150);
+  lv_obj_align(g_shuntIn, LV_ALIGN_TOP_MID, K * -45, K * 150);
+  g_shuntOut = makeLabel(box, F20, C_AMBER, 150);
+  lv_obj_align(g_shuntOut, LV_ALIGN_TOP_MID, K * 45, K * 150);
+  // Battery voltage where the S2000's gauge has its AC button.
+  g_shuntVolts = makeLabel(box, F14, C_MUTED, 186);
+  lv_obj_set_hidden(g_shunt, true);
+
+  // Every reading, in two columns of three: a small name above a large value.
+  g_shuntStats = shuntPage(screen, &g_shuntStatsStatus);
+  lv_obj_align(g_shuntStatsStatus, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
   static const char* const NAMES[6] = {"State of charge", "Voltage", "Current", "Power", "Consumed", "Remaining"};
   const int width = lv_display_get_horizontal_resolution(nullptr);
   const int top = K * 44, rowHeight = (K * 240 - top - K * 4) / 3;
   for (int i = 0; i < 6; ++i) {
     const int x = (i % 2) * width / 2 + K * 16, y = top + (i / 2) * rowHeight;
-    lv_obj_t* name = lv_label_create(g_shunt);
+    lv_obj_t* name = lv_label_create(g_shuntStats);
     lv_obj_set_style_text_font(name, F12, 0);
     lv_obj_set_style_text_color(name, lv_color_hex(C_MUTED), 0);
     lv_label_set_text(name, NAMES[i]);
     lv_obj_set_pos(name, x, y);
-    g_shuntVal[i] = lv_label_create(g_shunt);
+    g_shuntVal[i] = lv_label_create(g_shuntStats);
     lv_obj_set_style_text_font(g_shuntVal[i], F26, 0);
     lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(C_TEXT), 0);
     g_shuntColor[i] = C_TEXT;
@@ -314,9 +494,10 @@ void shuntCreate(lv_obj_t* screen) {
     g_shuntShown[i] = "--";
     lv_obj_set_pos(g_shuntVal[i], x, y + K * 15);
   }
-  lv_obj_set_hidden(g_shunt, true);
+  lv_obj_set_hidden(g_shuntStats, true);
 #else
   (void)screen;
+  (void)gaugeBox;
 #endif
 }
 
@@ -338,10 +519,15 @@ void onNightSwitch(lv_event_t*) {
 
 // Wide screens: the SmartShunt, the gauge and the clock sit side by side.
 // Swipe left on the gauge for the clock and right for the SmartShunt; the
-// opposite swipe comes back.
+// opposite swipe comes back. On the SmartShunt's gauge a swipe up shows its
+// list of readings and a swipe down hides it.
 void onWideGesture(lv_event_t*) {
   if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+  if (dir == LV_DIR_TOP || dir == LV_DIR_BOTTOM) {
+    if (g_shuntOpen && !g_settingsOpen) shuntStatsShow(dir == LV_DIR_TOP);
+    return;
+  }
   if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
   g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
   const bool canLeave = !g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt;
@@ -349,8 +535,11 @@ void onWideGesture(lv_event_t*) {
     if (g_clockOpen) clockShow(false);
     else if (canLeave) shuntShow(true);
   } else {
-    if (g_shuntOpen) shuntShow(false);
-    else if (canLeave) clockShow(true);
+    if (g_shuntOpen) {
+      if (!g_settingsOpen) shuntShow(false);
+    } else if (canLeave) {
+      clockShow(true);
+    }
   }
 }
 
@@ -935,7 +1124,7 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, boo
     g_cogIcon = makeCog(btn);
     g_crossIcon = makeCross(btn);
     lv_obj_set_hidden(g_crossIcon, true);
-    shuntCreate(screen);
+    shuntCreate(screen, scr);
     clockCreate(screen, clockNight);  // last, so they cover everything else
   }
 }
@@ -957,7 +1146,7 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   shuntRender();
 
   if (g_tempBox) {
-    const bool show = connected && s.t && s.t->temperatureC;
+    const bool show = connected && s.t && s.t->temperatureC && !g_shuntOpen;
     if (show) {
       char buf[12];
       snprintf(buf, sizeof(buf), "%d\xc2\xb0""C", static_cast<int>(*s.t->temperatureC));
