@@ -127,6 +127,31 @@ void saveClockNight(bool night) {
   nvs_close(h);
 }
 
+bool loadLevelZero(int posture, float& pitch, float& roll) {
+  ensureNvs();
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
+  float v[2];
+  size_t n = sizeof(v);
+  const bool ok = nvs_get_blob(h, posture ? "lvl_zero1" : "lvl_zero0", v, &n) == ESP_OK && n == sizeof(v);
+  nvs_close(h);
+  if (ok) {
+    pitch = v[0];
+    roll = v[1];
+  }
+  return ok;
+}
+
+void saveLevelZero(int posture, float pitch, float roll) {
+  ensureNvs();
+  nvs_handle_t h;
+  if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+  const float v[2] = {pitch, roll};
+  nvs_set_blob(h, posture ? "lvl_zero1" : "lvl_zero0", v, sizeof(v));
+  nvs_commit(h);
+  nvs_close(h);
+}
+
 SleepStats loadSleepStats() {
   ensureNvs();
   SleepStats st;

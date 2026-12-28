@@ -36,6 +36,12 @@ void saveSleepEnabled(bool enabled);
 bool loadClockNight();
 void saveClockNight(bool night);
 
+// The levelling screen's zero: the pitch and roll, in degrees, that the board
+// read when the user said the van was level. One per posture (0 lying flat,
+// 1 standing). False when none has been saved.
+bool loadLevelZero(int posture, float& pitch, float& roll);
+void saveLevelZero(int posture, float pitch, float roll);
+
 SleepStats loadSleepStats();
 void saveSleepStats(const SleepStats& s);
 

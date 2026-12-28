@@ -1,5 +1,8 @@
 #ifndef HOST_TEST
 #include "victron/shunt_link.hpp"
+#include "board/board.hpp"
+#include "level/level.hpp"
+#include "store/settings.hpp"
 #include "ui/screen.hpp"
 
 #include <atomic>
@@ -627,6 +630,230 @@ void statsCreate(lv_obj_t* screen) {
 #endif
 }
 
+// The levelling screen (the AMOLED board only, which has a motion sensor): a
+// second swipe right, past the SmartShunt. It shows how far the caravan is
+// from level: pitch (front to back) on the left and roll (side to side) on
+// the right, each as a drawing that tilts with the van, the angle, and which
+// end is high. The board may lie flat or stand on its base, with the screen's
+// right edge towards the front of the van; holding "Set level" while the van
+// is level saves the zero for whichever way it is sitting.
+lv_obj_t* g_level = nullptr;  // null on boards without the sensor
+bool g_levelOpen = false;
+#ifdef BOARD_WAVESHARE_AMOLED_241
+// Which way the sensor chip sits on the board: for the screen's right, top
+// and front, the chip axis (0 X, 1 Y, 2 Z) and its sign. Measured: standing
+// on its base the chip reads +1 g on X, and lying face up -1 g on Z.
+constexpr int LEVEL_AXIS[3] = {1, 0, 2};
+constexpr float LEVEL_SIGN[3] = {1.0f, 1.0f, -1.0f};
+constexpr float LEVEL_DRAW_GAIN = 3.0f, LEVEL_DRAW_MAX = 30.0f;  // the drawings exaggerate the angle
+constexpr int LEVEL_BOX_W = 300, LEVEL_BOX_H = 220, LEVEL_CX = 150, LEVEL_CY = 140;
+constexpr float LEVEL_UNIT = 2.6f;  // pixels per drawing unit
+
+struct LevelShape {
+  const float (*src)[2];
+  int n;
+  lv_obj_t* line;
+  lv_point_precise_t pts[14];
+};
+// Drawing units, origin where the wheels meet the ground, y downwards.
+const float PITCH_GROUND[][2] = {{-50, 0}, {50, 0}};
+const float PITCH_BODY[][2] = {{-23, -9}, {-23, -29}, {-19, -33}, {13, -33}, {23, -23}, {23, -9}, {-23, -9}};
+const float PITCH_TOWBAR[][2] = {{23, -11}, {36, -11}, {36, -6}};
+const float PITCH_WINDOW[][2] = {{-15, -27}, {-2, -27}, {-2, -19}, {-15, -19}, {-15, -27}};
+float g_pitchWheel[13][2];  // a circle, filled in when the screen is built
+const float ROLL_GROUND[][2] = {{-50, 0}, {50, 0}};
+const float ROLL_BODY[][2] = {{-17, -9}, {-17, -33}, {-13, -37}, {13, -37}, {17, -33}, {17, -9}, {-17, -9}};
+const float ROLL_WINDOW[][2] = {{-10, -31}, {10, -31}, {10, -23}, {-10, -23}, {-10, -31}};
+const float ROLL_WHEEL_L[][2] = {{-15, -9}, {-15, 0}, {-9, 0}, {-9, -9}};
+const float ROLL_WHEEL_R[][2] = {{9, -9}, {9, 0}, {15, 0}, {15, -9}};
+LevelShape g_pitchShapes[] = {{PITCH_GROUND, 2}, {PITCH_BODY, 7}, {PITCH_TOWBAR, 3}, {PITCH_WINDOW, 5}, {g_pitchWheel, 13}};
+LevelShape g_rollShapes[] = {{ROLL_GROUND, 2}, {ROLL_BODY, 7}, {ROLL_WINDOW, 5}, {ROLL_WHEEL_L, 4}, {ROLL_WHEEL_R, 4}};
+
+lv_obj_t *g_levelVal[2], *g_levelText[2], *g_levelPosture, *g_levelHint, *g_levelBtnLabel;
+std::string g_levelShown[5];
+int g_levelDrawn[2] = {INT32_MIN, INT32_MIN};
+uint32_t g_levelColor[2] = {0, 0};
+level::Smoother g_levelSmooth;
+level::Posture g_levelPosture_ = level::Posture::Flat;
+level::Tilt g_levelZero[2], g_levelRaw;
+bool g_levelHaveZero[2] = {false, false}, g_levelHaveRaw = false;
+uint32_t g_levelReadAt = 0, g_levelSavedAt = 0;
+
+void levelText(int slot, lv_obj_t* label, const std::string& text) {
+  if (text == g_levelShown[slot]) return;
+  g_levelShown[slot] = text;
+  lv_label_set_text(label, text.c_str());
+}
+
+// Turns a drawing anticlockwise by `degrees` about the point where its wheels
+// meet the ground.
+template <size_t N>
+void levelDraw(LevelShape (&shapes)[N], float degrees) {
+  const float a = degrees / 57.29578f, c = std::cos(a), sn = std::sin(a);
+  for (LevelShape& sh : shapes) {
+    for (int i = 0; i < sh.n; ++i) {
+      const float x = sh.src[i][0] * LEVEL_UNIT, y = sh.src[i][1] * LEVEL_UNIT;
+      sh.pts[i].x = LEVEL_CX + x * c + y * sn;
+      sh.pts[i].y = LEVEL_CY - x * sn + y * c;
+    }
+    lv_line_set_points(sh.line, sh.pts, sh.n);
+  }
+}
+
+void levelRender(uint32_t nowMs) {
+  if (!g_level || !g_levelOpen) return;
+  if (nowMs - g_levelReadAt >= 50) {  // 20 readings a second
+    g_levelReadAt = nowMs;
+    float chip[3];
+    g_levelHaveRaw = board::motionRead(chip);
+    if (g_levelHaveRaw) {
+      const level::Vec3 up = g_levelSmooth.add({LEVEL_SIGN[0] * chip[LEVEL_AXIS[0]], LEVEL_SIGN[1] * chip[LEVEL_AXIS[1]],
+                                               LEVEL_SIGN[2] * chip[LEVEL_AXIS[2]]});
+      g_levelPosture_ = level::detectPosture(up, g_levelPosture_);
+      g_levelRaw = level::tilt(up, g_levelPosture_);
+    }
+  }
+  const int p = g_levelPosture_ == level::Posture::Standing ? 1 : 0;
+  const level::Tilt t = level::relativeTo(g_levelRaw, g_levelZero[p]);
+  const float angle[2] = {t.pitch, t.roll};
+  for (int i = 0; i < 2; ++i) {
+    const int tenths = level::tenths(angle[i]);
+    levelText(i, g_levelVal[i], g_levelHaveRaw ? level::formatDegrees(angle[i]) : "--");
+    levelText(2 + i, g_levelText[i], !g_levelHaveRaw ? "" : (i == 0 ? level::pitchText(angle[i]) : level::rollText(angle[i])));
+    const uint32_t color = !g_levelHaveRaw ? C_MUTED : (std::abs(tenths) <= 2 ? C_GREEN : C_AMBER);
+    if (color != g_levelColor[i]) {
+      g_levelColor[i] = color;
+      lv_obj_set_style_text_color(g_levelVal[i], lv_color_hex(color), 0);
+    }
+    if (g_levelHaveRaw && tenths != g_levelDrawn[i]) {
+      g_levelDrawn[i] = tenths;
+      float shown = tenths / 10.0f * LEVEL_DRAW_GAIN;
+      shown = shown > LEVEL_DRAW_MAX ? LEVEL_DRAW_MAX : (shown < -LEVEL_DRAW_MAX ? -LEVEL_DRAW_MAX : shown);
+      // The pitch drawing has the van's front on the right, so front high is
+      // anticlockwise. The roll drawing is seen from behind: left high is clockwise.
+      if (i == 0) levelDraw(g_pitchShapes, shown);
+      else levelDraw(g_rollShapes, -shown);
+    }
+  }
+  levelText(4, g_levelPosture, !g_levelHaveRaw ? "No sensor" : (p ? "Standing" : "Lying flat"));
+  const bool saved = g_levelSavedAt && nowMs - g_levelSavedAt < 2000;
+  lv_label_set_text_static(g_levelBtnLabel, saved ? "Saved" : "Hold to set level");
+  lv_obj_set_hidden(g_levelHint, g_levelHaveZero[p] || !g_levelHaveRaw);
+}
+
+void onLevelSet(lv_event_t*) {
+  if (!g_levelHaveRaw) return;
+  const int p = g_levelPosture_ == level::Posture::Standing ? 1 : 0;
+  g_levelZero[p] = g_levelRaw;
+  g_levelHaveZero[p] = true;
+  store::saveLevelZero(p, g_levelRaw.pitch, g_levelRaw.roll);
+  g_levelSavedAt = lv_tick_get() ? lv_tick_get() : 1;
+}
+#endif
+
+void levelShow(bool open) {
+#ifdef BOARD_WAVESHARE_AMOLED_241
+  if (!g_level || open == g_levelOpen) return;
+  if (open) {
+    board::motionStart();
+    g_levelSmooth.reset();
+    g_levelReadAt = lv_tick_get() - 50;
+  } else {
+    board::motionStop();
+  }
+  g_levelOpen = open;
+  g_keepAwake.store(open);  // it is watched while the van is being levelled
+  if (open) levelRender(lv_tick_get());  // filled in before it is shown
+  lv_obj_set_hidden(g_level, !open);
+#else
+  (void)open;
+#endif
+}
+
+void levelCreate(lv_obj_t* screen) {
+#ifdef BOARD_WAVESHARE_AMOLED_241
+  for (int p = 0; p < 2; ++p) g_levelHaveZero[p] = store::loadLevelZero(p, g_levelZero[p].pitch, g_levelZero[p].roll);
+  for (int i = 0; i < 13; ++i) {  // the side view's wheel: a circle sitting on the ground
+    const float a = i * 6.2831853f / 12;
+    g_pitchWheel[i][0] = 7 * std::cos(a);
+    g_pitchWheel[i][1] = -7 + 7 * std::sin(a);
+  }
+  g_level = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_level);
+  lv_obj_set_size(g_level, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(g_level, lv_color_hex(C_BG), 0);
+  lv_obj_set_style_bg_opa(g_level, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(g_level, false);
+  lv_obj_set_clickable(g_level, true);  // nothing underneath can be pressed
+  const auto label = [](lv_obj_t* parent, const lv_font_t* font, uint32_t color, const char* text) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, text);
+    return l;
+  };
+  g_levelPosture = label(g_level, F12, C_MUTED, "");
+  lv_obj_align(g_levelPosture, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
+  g_levelHint = label(g_level, F12, C_AMBER, "Not set");
+  lv_obj_align(g_levelHint, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
+
+  const int half = lv_display_get_horizontal_resolution(nullptr) / 2;
+  static const char* const TITLES[2] = {"PITCH", "ROLL"};
+  for (int i = 0; i < 2; ++i) {
+    lv_obj_t* col = lv_obj_create(g_level);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_size(col, half, lv_pct(100));
+    lv_obj_set_pos(col, i * half, 0);
+    lv_obj_set_scrollable(col, false);
+    lv_obj_set_clickable(col, false);
+    lv_obj_align(label(col, F12, C_MUTED, TITLES[i]), LV_ALIGN_TOP_MID, 0, K * 30);
+    lv_obj_t* box = lv_obj_create(col);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, LEVEL_BOX_W, LEVEL_BOX_H);
+    lv_obj_align(box, LV_ALIGN_TOP_MID, 0, K * 40);
+    lv_obj_set_clickable(box, false);
+    const auto build = [box](LevelShape& sh) {
+      sh.line = lv_line_create(box);
+      lv_obj_set_style_line_width(sh.line, 4, 0);
+      lv_obj_set_style_line_rounded(sh.line, true, 0);
+      lv_obj_set_style_line_color(sh.line, lv_color_hex(C_TEXT), 0);
+    };
+    if (i == 0) {
+      for (LevelShape& sh : g_pitchShapes) build(sh);
+      lv_obj_set_style_line_color(g_pitchShapes[0].line, lv_color_hex(C_MUTED), 0);
+      levelDraw(g_pitchShapes, 0);
+    } else {
+      for (LevelShape& sh : g_rollShapes) build(sh);
+      lv_obj_set_style_line_color(g_rollShapes[0].line, lv_color_hex(C_MUTED), 0);
+      levelDraw(g_rollShapes, 0);
+    }
+    g_levelVal[i] = label(col, F26, C_MUTED, "--");
+    g_levelShown[i] = "--";
+    g_levelColor[i] = C_MUTED;
+    lv_obj_align(g_levelVal[i], LV_ALIGN_TOP_MID, 0, K * 148);
+    g_levelText[i] = label(col, F12, C_MUTED, "");
+    lv_obj_align(g_levelText[i], LV_ALIGN_TOP_MID, 0, K * 182);
+  }
+
+  lv_obj_t* btn = lv_obj_create(g_level);
+  lv_obj_remove_style_all(btn);
+  lv_obj_set_size(btn, K * 130, K * 26);
+  lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, 0, K * -8);
+  lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(C_PANEL), 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(C_GREY), LV_STATE_PRESSED);
+  lv_obj_set_clickable(btn, true);
+  lv_obj_set_scrollable(btn, false);
+  lv_obj_add_event_cb(btn, onLevelSet, LV_EVENT_LONG_PRESSED, nullptr);
+  g_levelBtnLabel = label(btn, F12, C_TEXT, "Hold to set level");
+  lv_obj_center(g_levelBtnLabel);
+  lv_obj_set_hidden(g_level, true);
+#else
+  (void)screen;
+#endif
+}
+
 // Wide screens: the SmartShunt, the gauge and the clock sit side by side.
 // Swipe left on the gauge for the clock and right for the SmartShunt; the
 // opposite swipe comes back. On either gauge a swipe up shows that battery's
@@ -636,7 +863,7 @@ void onWideGesture(lv_event_t*) {
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
   if (dir == LV_DIR_TOP || dir == LV_DIR_BOTTOM) {
     const bool up = dir == LV_DIR_TOP;
-    if (g_settingsOpen || g_clockOpen) return;
+    if (g_settingsOpen || g_clockOpen || g_levelOpen) return;
     if (g_shuntOpen) {
       shuntStatsShow(up);
     } else if (!up) {
@@ -652,10 +879,17 @@ void onWideGesture(lv_event_t*) {
   g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
   const bool canLeave = !g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt;
   if (dir == LV_DIR_RIGHT) {
-    if (g_clockOpen) clockShow(false);
-    else if (canLeave) shuntShow(true);
+    if (g_clockOpen) {
+      clockShow(false);
+    } else if (g_shuntOpen) {
+      if (!g_settingsOpen && !g_shuntStatsOpen) levelShow(true);  // a second swipe right
+    } else if (canLeave) {
+      shuntShow(true);
+    }
   } else {
-    if (g_shuntOpen) {
+    if (g_levelOpen) {
+      levelShow(false);  // back to the SmartShunt
+    } else if (g_shuntOpen) {
       if (!g_settingsOpen) shuntShow(false);
     } else if (canLeave) {
       clockShow(true);
@@ -1246,6 +1480,7 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, boo
     lv_obj_set_hidden(g_crossIcon, true);
     shuntCreate(screen, scr);
     statsCreate(screen);
+    levelCreate(screen);
     clockCreate(screen, clockNight);  // last, so they cover everything else
   }
 }
@@ -1264,9 +1499,13 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
 
   clockRender(s);
   if (s.link == LinkState::BindPrompt) {  // the gauge needs an answer
+    levelShow(false);
     shuntShow(false);
     statsShow(false);
   }
+#ifdef BOARD_WAVESHARE_AMOLED_241
+  levelRender(nowMs);
+#endif
   shuntRender();
   statsRender(s);
 
