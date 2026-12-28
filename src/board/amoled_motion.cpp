@@ -41,8 +41,10 @@ bool motionStart() {
     return false;
   }
   // Register address steps on by itself; accelerometer at +/-2 g and 62.5
-  // readings a second, with its low-pass filter; gyroscope left off.
-  g_running = writeReg(REG_CTRL1, 0x40) && writeReg(REG_CTRL2, 0x07) && writeReg(REG_CTRL5, 0x01) &&
+  // readings a second; gyroscope left off. The chip's own low-pass filter is
+  // off: it takes most of a second to settle each time the sensor is switched
+  // on, and the caller smooths the readings anyway.
+  g_running = writeReg(REG_CTRL1, 0x40) && writeReg(REG_CTRL2, 0x07) && writeReg(REG_CTRL5, 0x00) &&
               writeReg(REG_CTRL7, 0x01);
   if (!g_running) ESP_LOGW(TAG, "could not start the motion sensor");
   return g_running;

@@ -1,5 +1,6 @@
 #ifndef HOST_TEST
 #include "victron/shunt_link.hpp"
+#include "ble/phone_time.hpp"
 #include "board/board.hpp"
 #include "level/level.hpp"
 #include "store/settings.hpp"
@@ -241,6 +242,12 @@ uint32_t g_shuntColor[6], g_shuntRing = 0;
 int g_shuntArcValue = -1, g_shuntIdle = -1;
 bool g_shuntOpen = false, g_shuntStatsOpen = false;
 
+// The row of device icons on the connecting screen; see connRowRender.
+lv_obj_t* g_connRow = nullptr;  // null on the round panel
+lv_obj_t* g_connDev[3];
+uint32_t g_connDevColor[3] = {0, 0, 0};
+int g_connRowShown = -1;
+
 void shuntText(int slot, lv_obj_t* label, const std::string& text) {
   if (text == g_shuntShown[slot]) return;
   g_shuntShown[slot] = text;
@@ -331,6 +338,7 @@ void shuntShow(bool open) {
   lv_obj_set_hidden(g_shuntStatus, !open);
   lv_obj_set_hidden(g_iconCaravan, !open);
   lv_obj_set_hidden(g_iconS2000, open);
+  g_connRowShown = -1;  // the connecting row works out afresh what shows
   if (open && g_tempBox) lv_obj_set_hidden(g_tempBox, true);  // that is the S2000's temperature
 }
 
@@ -364,6 +372,50 @@ lv_obj_t* iconShape(lv_obj_t* box, int x, int y, int w, int h, int radius, bool 
   }
   lv_obj_set_clickable(o, false);
   return o;
+}
+
+// Recolours an icon: its lines, its outlines and its filled parts.
+void iconSetColor(lv_obj_t* box, uint32_t color) {
+  const lv_color_t c = lv_color_hex(color);
+  for (uint32_t i = 0; i < lv_obj_get_child_count(box); ++i) {
+    lv_obj_t* o = lv_obj_get_child(box, i);
+    if (lv_obj_check_type(o, &lv_line_class)) lv_obj_set_style_line_color(o, c, 0);
+    else if (lv_obj_get_style_border_width(o, LV_PART_MAIN) > 0) lv_obj_set_style_border_color(o, c, 0);
+    else lv_obj_set_style_bg_color(o, c, 0);
+  }
+}
+
+// A phone: an upright outline with a bar near the bottom.
+lv_obj_t* makePhoneIcon(lv_obj_t* parent) {
+  lv_obj_t* box = iconBox(parent);
+  lv_obj_set_size(box, 28, 46);
+  iconShape(box, 1, 1, 26, 44, 6, false);
+  iconShape(box, 9, 36, 10, 3, 1, true);
+  return box;
+}
+
+// While the gauge is connecting, the bottom of the screen shows the three
+// things it talks to: the S2000, the SmartShunt and the phone. Each is grey
+// until it is connected, then blue.
+
+void connRowRender(bool connecting, LinkState link) {
+  if (!g_connRow) return;
+  const bool show = connecting && !g_shuntOpen;
+  if (g_connRowShown != (show ? 1 : 0)) {
+    g_connRowShown = show ? 1 : 0;
+    lv_obj_set_hidden(g_connRow, !show);
+    lv_obj_set_hidden(g_iconS2000, show || g_shuntOpen);  // it is in the row instead
+  }
+  if (!show) return;
+  victron::Reading r;
+  const bool up[3] = {link == LinkState::Negotiating || link == LinkState::Subscribing || link == LinkState::BindPrompt,
+                      victron::shuntStatus(r) == victron::ShuntState::Live, ble::phoneConnected()};
+  for (int i = 0; i < 3; ++i) {
+    const uint32_t color = up[i] ? C_BLUE : C_GREY;
+    if (color == g_connDevColor[i]) continue;
+    g_connDevColor[i] = color;
+    iconSetColor(g_connDev[i], color);
+  }
 }
 
 // A caravan from the side: body, window, wheel and tow bar.
@@ -431,6 +483,19 @@ void shuntCreate(lv_obj_t* screen, lv_obj_t* gaugeBox) {
   g_iconS2000 = makeStationIcon(screen);
   g_iconCaravan = makeCaravanIcon(screen);
   lv_obj_set_hidden(g_iconCaravan, true);
+  g_connRow = lv_obj_create(screen);
+  lv_obj_remove_style_all(g_connRow);
+  lv_obj_set_size(g_connRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(g_connRow, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(g_connRow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+  lv_obj_set_style_pad_column(g_connRow, K * 14, 0);
+  lv_obj_align(g_connRow, LV_ALIGN_BOTTOM_MID, 0, K * -3);
+  lv_obj_set_clickable(g_connRow, false);
+  g_connDev[0] = makeStationIcon(g_connRow);
+  lv_obj_set_width(g_connDev[0], 38);  // just the drawing, so the row is evenly spaced
+  g_connDev[1] = makeCaravanIcon(g_connRow);
+  g_connDev[2] = makePhoneIcon(g_connRow);
+  lv_obj_set_hidden(g_connRow, true);
   g_shuntStatus = lv_label_create(screen);
   lv_obj_set_style_text_font(g_shuntStatus, F12, 0);
   lv_obj_set_style_text_color(g_shuntStatus, lv_color_hex(C_AMBER), 0);
@@ -677,7 +742,13 @@ level::Smoother g_levelSmooth;
 level::Posture g_levelPosture_ = level::Posture::Flat;
 level::Tilt g_levelZero[2], g_levelRaw;
 bool g_levelHaveZero[2] = {false, false}, g_levelHaveRaw = false;
-uint32_t g_levelReadAt = 0, g_levelSavedAt = 0;
+uint32_t g_levelReadAt = 0, g_levelSavedAt = 0, g_levelStartedAt = 0;
+bool g_levelSettled = false;
+float g_levelPrev[3] = {0, 0, 0};
+// The sensor's first readings after it is switched on are wrong while its
+// filter fills. They are skipped, and the screen shows what it showed last
+// time until good ones arrive.
+constexpr uint32_t LEVEL_SETTLE_MS = 300;
 
 void levelText(int slot, lv_obj_t* label, const std::string& text) {
   if (text == g_levelShown[slot]) return;
@@ -705,8 +776,27 @@ void levelRender(uint32_t nowMs) {
   if (nowMs - g_levelReadAt >= 50) {  // 20 readings a second
     g_levelReadAt = nowMs;
     float chip[3];
-    g_levelHaveRaw = board::motionRead(chip);
-    if (g_levelHaveRaw) {
+    bool use = nowMs - g_levelStartedAt >= LEVEL_SETTLE_MS;
+    if (use) {
+      const bool ok = board::motionRead(chip);
+      if (!ok) {
+        g_levelHaveRaw = false;
+        use = false;
+      } else if (!g_levelSettled) {
+        // Start from a reading that is plainly gravity (about 1 g in all)
+        // and that agrees with the one before it.
+        const float g2 = chip[0] * chip[0] + chip[1] * chip[1] + chip[2] * chip[2];
+        bool steady = g2 > 0.90f && g2 < 1.10f;
+        for (int i = 0; i < 3; ++i) {
+          if (std::fabs(chip[i] - g_levelPrev[i]) > 0.01f) steady = false;
+          g_levelPrev[i] = chip[i];
+        }
+        // A board that never holds still starts anyway after two seconds.
+        use = g_levelSettled = steady || nowMs - g_levelStartedAt >= 2000;
+      }
+    }
+    if (use) {
+      g_levelHaveRaw = true;
       const level::Vec3 up = g_levelSmooth.add({LEVEL_SIGN[0] * chip[LEVEL_AXIS[0]], LEVEL_SIGN[1] * chip[LEVEL_AXIS[1]],
                                                LEVEL_SIGN[2] * chip[LEVEL_AXIS[2]]});
       g_levelPosture_ = level::detectPosture(up, g_levelPosture_);
@@ -757,7 +847,10 @@ void levelShow(bool open) {
   if (open) {
     board::motionStart();
     g_levelSmooth.reset();
-    g_levelReadAt = lv_tick_get() - 50;
+    g_levelSettled = false;
+    g_levelPrev[0] = g_levelPrev[1] = g_levelPrev[2] = 0;
+    g_levelStartedAt = lv_tick_get();
+    g_levelReadAt = g_levelStartedAt - 50;
   } else {
     board::motionStop();
   }
@@ -1600,6 +1693,7 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
     lv_obj_set_hidden(g_connOverlay, !showConn);
     connAnimate(showConn);
   }
+  connRowRender(showConn, s.link);
   if (showConn) {
     setText(g_connText, 6, connText);
     setText(g_connHint, 7, s.link == LinkState::Off ? "still looking" : "");

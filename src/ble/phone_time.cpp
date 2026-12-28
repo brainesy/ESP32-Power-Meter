@@ -403,6 +403,8 @@ void phoneTimeOnSync(uint8_t ownAddrType) {
   advertise();
 }
 
+bool phoneConnected() { return g_conn != BLE_HS_CONN_HANDLE_NONE; }
+
 }  // namespace ble
 
 #else
@@ -410,6 +412,7 @@ void phoneTimeOnSync(uint8_t ownAddrType) {
 namespace ble {
 void phoneTimeConfigure() {}
 void phoneTimeOnSync(uint8_t) {}
+bool phoneConnected() { return false; }
 }  // namespace ble
 
 #endif

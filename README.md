@@ -11,7 +11,8 @@ directly over Bluetooth Low Energy and runs on any of three boards:
 
 The two larger boards also show the time of day, a full-screen clock, a list
 of everything the S2000 reports, and a second gauge for a Victron SmartShunt
-on another battery.
+on another battery. The AMOLED board also has a levelling screen for a
+caravan.
 
 <p align="center">
   <img src="docs/images/gauge-screen.png" width="256" alt="The gauge screen: a green battery ring at 72%, 4h 06m remaining, 0 W in, 318 W out, and the AC pill showing AC ON">
@@ -42,6 +43,7 @@ see [Credits](#credits).
 - [The screen](#the-screen)
 - [The larger boards](#the-larger-boards)
 - [SmartShunt](#smartshunt)
+- [Levelling](#levelling)
 - [Clock from an iPhone](#clock-from-an-iphone)
 - [AC output control](#ac-output-control)
 - [Settings panel](#settings-panel)
@@ -89,8 +91,9 @@ The third board:
 | Button | None used |
 | Power | 5 V USB-C, which is also the port for flashing and the serial log |
 
-The board also carries a clock chip, a motion sensor and a battery connector.
-The firmware does not use them.
+The board also carries a QMI8658 motion sensor (I2C address 0x6B), which the
+[levelling screen](#levelling) uses, and a clock chip and a battery connector,
+which the firmware does not use.
 
 Tested against an S2000 (Anker model AS220) with comms module firmware
 v0.3.3.0 and MCU firmware v1.0.3.7.
@@ -135,7 +138,7 @@ pio run -e amoled241 -t upload -t monitor
 The first build downloads ESP-IDF and the LVGL and display components, and
 takes several minutes.
 
-Run the host unit tests (protocol, state machines, formatting; 178 tests, no
+Run the host unit tests (protocol, state machines, formatting, tilt; 182 tests, no
 hardware needed):
 
 ```bash
@@ -155,8 +158,8 @@ Last measured builds:
 | Board | Static RAM | Flash | Share of app partition |
 |---|---|---|---|
 | Round (`esp32c3`) | 74,068 bytes | 1,259,768 bytes | 40.0% |
-| Waveshare 4.3" (`waveshare43`) | 37,448 bytes | 1,573,147 bytes | 50.0% |
-| AMOLED (`amoled241`) | 37,708 bytes | 1,587,219 bytes | 50.5% |
+| Waveshare 4.3" (`waveshare43`) | 37,448 bytes | 1,572,899 bytes | 50.0% |
+| AMOLED (`amoled241`) | 39,300 bytes | 1,594,827 bytes | 50.7% |
 
 ## First run and pairing
 
@@ -221,6 +224,7 @@ Swipes move between the screens:
 |---|---|---|
 | Swipe left | [Clock screen](#clock-screen) | Swipe right |
 | Swipe right | [SmartShunt](#smartshunt) gauge | Swipe left |
+| Swipe right twice | [Levelling](#levelling), on the AMOLED board | Swipe left |
 | Swipe up | Everything the S2000 reports | Swipe down |
 
 ### S2000 readings
@@ -297,6 +301,45 @@ A message in the bottom right corner says why there are no readings:
 | No signal | No reading for 30 seconds |
 
 Tested with a SmartShunt that reports model 0xC038.
+
+## Levelling
+
+The AMOLED board only. Swipe right from the SmartShunt gauge (twice from the
+S2000 gauge) to see how far a caravan is from level. Swipe left to go back.
+
+- **Pitch**, front to back, is on the left with a side view of a caravan.
+  **Roll**, side to side, is on the right with a view from behind.
+- Each shows the angle in degrees and which end is high: "Front high", "Rear
+  high", "Left high" or "Right high". The number is green within 0.2° of
+  level and amber beyond.
+- The drawings tilt the same way as the van, at three times the real angle so
+  that small angles show.
+- The screen stays on while levelling is showing.
+
+The board can lie flat with its screen up, or stand on its base. Either way
+the screen's right-hand edge must point at the front of the van, which puts a
+standing board's screen facing the van's right side. The top right corner
+says "Lying flat" or "Standing"; the gauge works out which from the sensor.
+
+**Setting level.** The surface the board sits on will not be exactly square to
+the van. With the van level, hold **Hold to set level** for about half a
+second. The reading at that moment becomes zero and "Saved" shows for two
+seconds.
+
+- Each position keeps its own zero, so set it once lying flat and once
+  standing if you use both. "Not set" in the top left corner means the
+  current position has none.
+- The zero is kept across restarts.
+- Set it again if the board moves to a different surface.
+- There is no undo. A zero set while the van was not level is corrected by
+  levelling the van and setting it again.
+
+Without a zero the screen shows the board's own angle from true level.
+
+The angle comes from the motion sensor's accelerometer, which is switched on
+only while this screen is showing. It reads gravity, so the numbers jump while
+the van is moving or being jacked and settle when it is still. The accuracy
+has not been checked against a spirit level.
 
 ## Clock from an iPhone
 
@@ -547,6 +590,7 @@ dependencies and are covered by the host tests.
 src/solix/   protocol: framing, TLV, crypto, negotiation and pairing session, telemetry
 src/ble/     link state machine (pure), NimBLE central, time from a paired phone
 src/victron/ SmartShunt: broadcast decoding (pure) and the key, decryption and state (device)
+src/level/   levelling: pitch and roll from the direction of up (pure)
 src/ui/      formatting helpers, AC gesture (pure), LVGL screen (device)
 src/board/   display, touch, backlight, button, sleep and wake; ws43_* files are the
              Waveshare 4.3" board and amoled_* the AMOLED board

@@ -20,6 +20,8 @@ namespace ble {
 void phoneTimeConfigure();
 // Starts advertising. Call each time the host has synced with the controller.
 void phoneTimeOnSync(uint8_t ownAddrType);
+// Is the phone connected right now?
+bool phoneConnected();
 
 }  // namespace ble
 #endif
