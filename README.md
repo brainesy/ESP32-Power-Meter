@@ -138,7 +138,7 @@ pio run -e amoled241 -t upload -t monitor
 The first build downloads ESP-IDF and the LVGL and display components, and
 takes several minutes.
 
-Run the host unit tests (protocol, state machines, formatting, tilt; 182 tests, no
+Run the host unit tests (protocol, state machines, formatting, tilt; 193 tests, no
 hardware needed):
 
 ```bash
@@ -227,6 +227,10 @@ Swipes move between the screens:
 | Swipe right twice | [Levelling](#levelling), on the AMOLED board | Swipe left |
 | Swipe up | Everything the S2000 reports | Swipe down |
 
+The two lists of readings are side by side as well: swipe right on the
+S2000's list for the SmartShunt's, and left to come back. A swipe down from
+either returns to that battery's gauge.
+
 ### S2000 readings
 
 Swipe up on the S2000 gauge for a list of what the S2000 reports:
@@ -238,12 +242,12 @@ Swipe up on the S2000 gauge for a list of what the S2000 reports:
 | Temperature | The S2000's temperature in °C |
 | Remaining | Time to full (green) or to empty (amber) |
 | Charge limits | The lowest and highest battery percentages the S2000 is set to use |
-| Mains connected | Whether AC input is plugged in |
+| Mains input | Whether AC input is plugged in |
 | AC in, Solar in, Total in | Input watts |
 | AC out, USB out, Total out | Output watts. A switched-off output shows "Off" |
 
-The top line carries the serial number, and whether the battery is charging,
-discharging or idle. A reading the S2000 has not sent shows as "--".
+The top line says whether the battery is charging, discharging or idle. A
+reading the S2000 has not sent shows as "--".
 
 The health, charge limits, mains and USB readings come from the SolixBLE field
 layout and have not been checked against the Anker app.
@@ -267,8 +271,24 @@ layout:
 - the ring is green when charging, amber when discharging, blue when idle and
   grey without a reading
 
-Swipe up on that gauge for the full list: state of charge, voltage, current,
-power, consumed amp-hours and time remaining. Swipe down to go back.
+Swipe up on that gauge for the full list, laid out like the S2000's. Swipe
+down to go back.
+
+| Reading | Meaning |
+|---|---|
+| Battery | State of charge as a percentage, to 0.1% |
+| Voltage | Battery voltage |
+| Consumed | Amp-hours drawn since the battery was last full |
+| Remaining | Time to empty while discharging |
+| Aux input | The shunt's second input, if it is set up in VictronConnect: a starter battery's voltage, a midpoint voltage or a temperature. The name changes to match |
+| Alarm | "None", or the reason in amber. Alarms are set up in VictronConnect |
+| Current in, Power in | Charging current and watts, in green |
+| Current out, Power out | Discharging current and watts, in amber |
+| Signal | Bluetooth signal strength in dBm; closer to zero is stronger |
+
+The top line is headed "Caravan" and says whether the battery is charging,
+discharging or idle. The aux input and alarm readings follow Victron's published layout and have not
+been seen in use on a real shunt.
 
 ### Setting it up
 
@@ -403,8 +423,9 @@ screen. Swipe right to go back to the gauge.
 
 ## AC output control
 
-Tap the AC pill, then tap **Yes** on the confirm screen. The confirm screen
-closes on its own after 8 seconds if you do nothing.
+Tap the AC pill. It turns amber and asks "Turn off?" (or "Turn on?"); tap it
+again to confirm. Touching anywhere else cancels, and the question goes away
+on its own after 5 seconds.
 
 The pill shows "Sending..." until the S2000 reports the new state, or "No
 response" if it did not act within 5 seconds.
@@ -423,7 +444,7 @@ and SmartShunt gauges.
 The setting is saved and survives a power cycle. A factory reset puts it back
 to its default.
 
-The panel does not open over the AC confirm screen or the pairing prompt, and
+The panel does not open while the AC pill is asking or over the pairing prompt, and
 if the gauge goes to sleep with the panel open it wakes on the main screen.
 
 ## Sleep
@@ -438,7 +459,7 @@ as soon as the screen comes back.
 - Waking by touch can take up to a fifth of a second. The touch controller's
   interrupt line does not fire on this board, so the gauge checks for a touch
   every 200 ms while asleep.
-- It does not sleep while the pairing prompt or the AC confirm screen is up,
+- It does not sleep while the pairing prompt is up or the AC pill is asking,
   or when Sleep is switched off in the [settings panel](#settings-panel).
 - With a computer attached over USB the round gauge and the AMOLED board stay
   awake with the screen on. The Waveshare 4.3" board sleeps when connected through its UART
@@ -538,7 +559,7 @@ All are in `src/config.hpp`.
 | `SLEEP_POLL_INPUT_MS` | 200 ms | How often a sleeping gauge checks for a touch. Higher saves power and slows waking |
 | `SLEEP_POLL_MS` | 60 s | How often a sleeping gauge asks the S2000 for its status |
 | `LIVE_POLL_MS` | 5 s | The same, while the screen is on |
-| `AC_CONFIRM_TIMEOUT_MS` | 8 s | How long the AC confirm screen waits |
+| `AC_CONFIRM_TIMEOUT_MS` | 5 s | How long the AC pill waits for the second tap |
 | `FACTORY_RESET_HOLD_MS` | 5 s | How long to hold the side button for a factory reset |
 
 The pin assignments for all three boards are at the top of the same file.

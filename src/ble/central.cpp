@@ -46,6 +46,7 @@ bool g_lowPower = false;
 bool g_solixScan = false;   // looking for the S2000
 bool g_background = false;  // listening for broadcasts while awake
 bool g_connecting = false;  // a connection attempt is in progress: no scanning
+bool g_held = false;        // another link is connecting: no scanning
 // What the radio is doing now: not scanning, scanning for the S2000, the same
 // while also taking every repeat of every broadcast, or only listening.
 enum class Scan { None, Solix, SolixAll, Listen };
@@ -58,7 +59,7 @@ void applyScan() {
   if (!g_synced) return;
   const bool listen = g_background && !g_lowPower;
   Scan want = Scan::None;
-  if (g_connecting) want = Scan::None;
+  if (g_connecting || g_held) want = Scan::None;
   else if (g_solixScan) want = listen ? Scan::SolixAll : Scan::Solix;
   else if (listen) want = Scan::Listen;
   if (want == g_scan && (want == Scan::None || ble_gap_disc_active())) return;
@@ -313,6 +314,11 @@ void Central::startScan() {
 
 void Central::stopScan() {
   g_solixScan = false;
+  applyScan();
+}
+
+void Central::holdScan(bool hold) {
+  g_held = hold;
   applyScan();
 }
 

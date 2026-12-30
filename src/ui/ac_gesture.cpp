@@ -5,17 +5,26 @@
 namespace ui {
 
 void AcGesture::press(uint32_t, bool screenWasDimmed) {
-  if (screenWasDimmed || state_ != AcUi::Idle) return;
+  if (screenWasDimmed) return;
+  if (state_ == AcUi::Confirm) confirmPressed_ = true;
+  if (state_ != AcUi::Idle) return;
   state_ = AcUi::Pressed;
 }
 
 void AcGesture::release(uint32_t nowMs) {
+  if (state_ == AcUi::Confirm && confirmPressed_) {
+    confirmPressed_ = false;
+    confirmYes();
+    return;
+  }
   if (state_ != AcUi::Pressed) return;
   state_ = AcUi::Confirm;
   confirmMs_ = nowMs;
+  confirmPressed_ = false;
 }
 
 void AcGesture::pressLost() {
+  confirmPressed_ = false;
   if (state_ == AcUi::Pressed) state_ = AcUi::Idle;
 }
 

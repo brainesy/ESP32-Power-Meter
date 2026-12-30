@@ -40,8 +40,14 @@ bool decodeBatteryMonitor(const uint8_t* plain, size_t n, Reading& out) {
   const uint32_t minutes = b.take(16);
   const uint32_t volts = b.take(16);
   out.alarm = static_cast<uint16_t>(b.take(16));
-  b.take(16);  // auxiliary input
-  b.take(2);   // what the auxiliary input measures
+  const uint32_t aux = b.take(16);
+  out.auxKind = static_cast<AuxKind>(b.take(2));
+  out.aux.reset();
+  if (out.auxKind == AuxKind::StarterVolts) {
+    if (aux != 0x7FFF) out.aux = toSigned(aux, 16);
+  } else if (out.auxKind != AuxKind::None && aux != 0xFFFF) {
+    out.aux = static_cast<int>(aux);
+  }
   const uint32_t amps = b.take(22);
   const uint32_t consumed = b.take(20);
   const uint32_t soc = b.take(10);
@@ -51,6 +57,37 @@ bool decodeBatteryMonitor(const uint8_t* plain, size_t n, Reading& out) {
   out.consumedDeciAh = consumed == 0xFFFFF ? std::nullopt : std::optional<int>(static_cast<int>(consumed));
   out.socTenths = soc == 0x3FF ? std::nullopt : std::optional<int>(static_cast<int>(soc));
   return true;
+}
+
+const char* auxName(const Reading& r) {
+  switch (r.auxKind) {
+    case AuxKind::StarterVolts: return "Starter battery";
+    case AuxKind::MidpointVolts: return "Midpoint";
+    case AuxKind::Temperature: return "Temperature";
+    default: return "Aux input";
+  }
+}
+
+std::string formatAux(const Reading& r) {
+  if (!r.aux) return "--";
+  char buf[20];
+  if (r.auxKind == AuxKind::Temperature) {
+    const int tenths = (*r.aux - 27315 + (*r.aux >= 27315 ? 5 : -5)) / 10;  // 0.1 degrees Celsius
+    snprintf(buf, sizeof(buf), "%s%d.%d\xc2\xb0""C", tenths < 0 ? "-" : "", abs(tenths) / 10, abs(tenths) % 10);
+  } else {
+    const int v = *r.aux;
+    snprintf(buf, sizeof(buf), "%s%d.%02d V", v < 0 ? "-" : "", abs(v) / 100, abs(v) % 100);
+  }
+  return buf;
+}
+
+const char* alarmText(uint16_t alarm) {
+  static const char* const TEXT[] = {"Low voltage", "High voltage", "Low charge",  "Starter low",
+                                     "Starter high", "Too cold",    "Too hot",     "Midpoint"};
+  if (alarm == 0) return "None";
+  for (int i = 0; i < 8; ++i)
+    if (alarm & (1u << i)) return TEXT[i];
+  return "Alarm";
 }
 
 std::optional<int> powerWatts(const Reading& r) {

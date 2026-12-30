@@ -1,6 +1,7 @@
 #ifndef HOST_TEST
 #include "victron/shunt_link.hpp"
 
+#include <atomic>
 #include <cstring>
 
 #include "esp_log.h"
@@ -20,6 +21,7 @@ namespace victron {
 static const char* TAG = "shunt";
 
 namespace {
+std::atomic<int> g_rssi{0};
 constexpr int64_t STALE_AFTER_US = 30 * 1000 * 1000;
 
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -62,6 +64,8 @@ void decrypt(uint16_t counter, const uint8_t* in, size_t n, uint8_t* out) {
 }
 }  // namespace
 
+int shuntRssi() { return g_rssi.load(); }
+
 void shuntInit() {
   const char* hex = VICTRON_SHUNT_KEY;
   g_haveKey = strlen(hex) == 32;
@@ -76,6 +80,7 @@ void shuntInit() {
 void shuntOnAdvert(const uint8_t addr[6], int8_t rssi, const uint8_t* mfg, size_t n) {
   Advert a;
   if (!parseAdvert(mfg, n, a) || a.recordType != RECORD_BATTERY_MONITOR) return;
+  g_rssi.store(rssi);
   static bool announced = false;
   if (!announced) {
     announced = true;

@@ -93,7 +93,7 @@ constexpr uint32_t SCAN_BACKOFF_MIN_MS = 1'000;
 constexpr uint32_t SCAN_BACKOFF_MAX_MS = 30'000;
 constexpr uint32_t NEGO_STAGE_TIMEOUT_MS = 15'000;
 constexpr uint32_t NEGO_TOTAL_TIMEOUT_MS = 90'000;
-constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 8'000;
+constexpr uint32_t AC_CONFIRM_TIMEOUT_MS = 5'000;
 constexpr uint32_t AC_RESPONSE_WAIT_MS = 5'000;
 constexpr uint32_t AC_NO_RESPONSE_SHOW_MS = 3'000;
 // Sleep: this long after the last touch or button press the screen turns off

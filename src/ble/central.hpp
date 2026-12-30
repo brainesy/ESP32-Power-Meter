@@ -32,6 +32,8 @@ class Central {
   // Keep listening for broadcasts (the SmartShunt's readings) whenever the
   // gauge is awake, including while it is connected to the S2000.
   void setBackgroundScan(bool on);
+  // Stops all scanning while another link (the BatteryProtect's) connects.
+  void holdScan(bool hold);
 };
 
 }  // namespace ble

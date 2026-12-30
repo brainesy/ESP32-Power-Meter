@@ -1,4 +1,5 @@
 #ifndef HOST_TEST
+#include "victron/protect_link.hpp"
 #include "victron/shunt_link.hpp"
 #include "ble/phone_time.hpp"
 #include "board/board.hpp"
@@ -65,7 +66,6 @@ lv_obj_t *g_arc, *g_lblSoc, *g_lblPct, *g_lblTime;
 lv_obj_t *g_lblInVal, *g_lblOutVal, *g_lblInHdr, *g_lblOutHdr;
 lv_obj_t *g_pill, *g_pillLbl;
 lv_obj_t *g_bindOverlay, *g_bindDot;
-lv_obj_t *g_confirm, *g_confirmQ, *g_btnYes, *g_btnCancel;
 
 // AC command handshake with the link: after a toggle request we wait to see the
 // link go non-Idle and back to Idle before telling the gesture it is finished.
@@ -91,7 +91,7 @@ bool changed(T& slot, T value) {
 uint32_t g_arcColor = 0xffffffffu, g_pillBg = 0, g_pillFg = 0, g_bindDotColor = 0;
 int g_valueOpa = -1, g_lastSoc = -1, g_timeBig = -1;
 uint32_t g_timeColor = 0;
-bool g_bindHidden = true, g_confirmHidden = true, g_connHidden = true;
+bool g_bindHidden = true, g_connHidden = true;
 // No time remaining to show (nothing flowing, or pass-through): the time line
 // is hidden and the BATTERY caption and percentage move down to sit midway
 // between the top of the ring and IN/OUT. This is the layout a connection
@@ -234,11 +234,12 @@ void clockRender(const Snapshot& s);
 // swipe up shows every reading as a list; a swipe down goes back. A swipe
 // left returns to the S2000's gauge.
 lv_obj_t* g_shunt = nullptr;  // null on the round panel
-lv_obj_t *g_shuntStats, *g_shuntStatus, *g_shuntStatsStatus, *g_shuntVal[6];
+lv_obj_t *g_shuntStats, *g_shuntStatus, *g_shuntStatsStatus, *g_shuntVal[11], *g_shuntAuxName;
 lv_obj_t *g_shuntArc, *g_shuntSoc, *g_shuntPct, *g_shuntTime, *g_shuntIn, *g_shuntOut, *g_shuntVolts;
-std::string g_shuntShown[13];
+std::string g_shuntShown[32];  // 6 to 12 the gauge, 20 to 30 the list, 31 the aux name
 lv_obj_t *g_iconS2000 = nullptr, *g_iconCaravan = nullptr;
-uint32_t g_shuntColor[6], g_shuntRing = 0;
+uint32_t g_shuntColor[11], g_shuntRing = 0, g_shuntStatusColor = 0;
+const lv_font_t* g_shuntAlarmFont = nullptr;
 int g_shuntArcValue = -1, g_shuntIdle = -1;
 bool g_shuntOpen = false, g_shuntStatsOpen = false;
 
@@ -247,6 +248,84 @@ lv_obj_t* g_connRow = nullptr;  // null on the round panel
 lv_obj_t* g_connDev[3];
 uint32_t g_connDevColor[3] = {0, 0, 0};
 int g_connRowShown = -1;
+
+// The switch for the caravan's loads, on the SmartShunt gauge where the
+// S2000's has its AC pill. It works a Victron Smart BatteryProtect; there is
+// none unless one is set up in secrets.hpp. A first tap asks "Turn off?" (or
+// on) and a second within five seconds does it.
+lv_obj_t *g_battPill = nullptr, *g_battLbl = nullptr;
+std::string g_battText;
+uint32_t g_battBg = 0, g_battFg = 0, g_battArmedAt = 0, g_battAskedAt = 0;
+bool g_battSwitching = false;
+constexpr uint32_t BATT_CONFIRM_MS = 5000, BATT_FAIL_SHOW_MS = 4000, BATT_RECHECK_MS = 5 * 60 * 1000;
+
+void onBattPill(lv_event_t*) {
+  const victron::ProtectStatus st = victron::protectStatus();
+  if (st.busy) return;
+  const uint32_t now = lv_tick_get();
+  if (!st.known) {  // find out what it is doing before offering to change it
+    g_battSwitching = false;
+    victron::protectQuery();
+    return;
+  }
+  if (g_battArmedAt && now - g_battArmedAt < BATT_CONFIRM_MS) {
+    g_battArmedAt = 0;
+    g_battSwitching = true;
+    victron::protectSet(!st.on);
+  } else {
+    g_battArmedAt = now ? now : 1;
+  }
+}
+
+// A tap anywhere else takes back an unconfirmed "Turn off?".
+void onBattCancel(lv_event_t*) { g_battArmedAt = 0; }
+
+void battRender() {
+  if (!g_battPill) return;
+  const victron::ProtectStatus st = victron::protectStatus();
+  const uint32_t now = lv_tick_get();
+  if (g_battArmedAt && now - g_battArmedAt >= BATT_CONFIRM_MS) g_battArmedAt = 0;
+  std::string text;
+  bool lit = false;
+  if (st.busy) {
+    text = g_battSwitching ? "Switching..." : "Checking...";
+  } else if (st.failed && st.finishedMs && now - st.finishedMs < BATT_FAIL_SHOW_MS) {
+    text = "No response";
+  } else if (g_battArmedAt) {
+    text = st.on ? "Turn off?" : "Turn on?";
+  } else if (!st.known) {
+    text = LV_SYMBOL_POWER " Batt --";
+  } else {
+    text = st.on ? LV_SYMBOL_POWER " Batt ON" : LV_SYMBOL_POWER " Batt off";
+    lit = st.on;
+  }
+  if (text != g_battText) {
+    g_battText = text;
+    lv_label_set_text(g_battLbl, text.c_str());
+  }
+  const uint32_t bg = g_battArmedAt && !st.busy ? C_AMBER : (lit ? C_GREEN_DARK : C_PILL_OFF);
+  const uint32_t fg = g_battArmedAt && !st.busy ? C_BG : (lit ? C_GREEN : C_MUTED);
+  if (bg != g_battBg) {
+    g_battBg = bg;
+    lv_obj_set_style_bg_color(g_battPill, lv_color_hex(bg), 0);
+  }
+  if (fg != g_battFg) {
+    g_battFg = fg;
+    lv_obj_set_style_text_color(g_battLbl, lv_color_hex(fg), 0);
+  }
+}
+
+// Asks the BatteryProtect for its state when the gauge is opened, if that is
+// not known or is getting old.
+void battRefresh() {
+  if (!g_battPill) return;
+  const victron::ProtectStatus st = victron::protectStatus();
+  const uint32_t now = lv_tick_get();
+  if (st.busy || (st.known && g_battAskedAt && now - g_battAskedAt < BATT_RECHECK_MS)) return;
+  g_battAskedAt = now ? now : 1;
+  g_battSwitching = false;
+  victron::protectQuery();
+}
 
 void shuntText(int slot, lv_obj_t* label, const std::string& text) {
   if (text == g_shuntShown[slot]) return;
@@ -269,22 +348,55 @@ void shuntRender() {
     case victron::ShuntState::Live: break;
   }
   shuntText(6, g_shuntStatus, status);
-  shuntText(7, g_shuntStatsStatus, status);
+  // The list's top line says what the battery is doing while all is well.
+  uint32_t statusColor = C_AMBER;
+  const char* statsStatus = status;
+  if (live) {
+    statusColor = C_MUTED;
+    statsStatus = !r.milliamps ? "" : (*r.milliamps > 50 ? "Charging" : (*r.milliamps < -50 ? "Discharging" : "Idle"));
+  }
+  shuntText(7, g_shuntStatsStatus, statsStatus);
+  if (statusColor != g_shuntStatusColor) {
+    g_shuntStatusColor = statusColor;
+    lv_obj_set_style_text_color(g_shuntStatsStatus, lv_color_hex(statusColor), 0);
+  }
   // Charging in green, discharging in amber, as on the S2000's gauge.
   const bool charging = r.milliamps && *r.milliamps > 50, discharging = r.milliamps && *r.milliamps < -50;
 
   if (g_shuntStatsOpen) {
-    const uint32_t flow = charging ? C_GREEN : (discharging ? C_AMBER : C_TEXT);
-    const std::string text[6] = {victron::formatSoc(r),   victron::formatVolts(r),    victron::formatAmps(r),
-                                 victron::formatPower(r), victron::formatConsumed(r), victron::formatRemaining(r)};
-    for (int i = 0; i < 6; ++i) {
-      shuntText(i, g_shuntVal[i], text[i]);
-      const uint32_t color = (i == 2 || i == 3) ? flow : C_TEXT;
-      if (color != g_shuntColor[i]) {
-        g_shuntColor[i] = color;
-        lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(color), 0);
-      }
+    const int rssi = victron::shuntRssi();
+    // Current and power are split into what is coming in and what is going
+    // out, as on the S2000's list.
+    victron::Reading in = r, out = r;
+    if (r.milliamps) {
+      in.milliamps = *r.milliamps > 0 ? *r.milliamps : 0;
+      out.milliamps = *r.milliamps < 0 ? -*r.milliamps : 0;
     }
+    const std::string text[11] = {victron::formatSoc(r),
+                                  victron::formatVolts(r),
+                                  victron::formatConsumed(r),
+                                  victron::formatRemaining(r),
+                                  victron::formatAux(r),
+                                  live ? victron::alarmText(r.alarm) : "--",
+                                  victron::formatAmps(in),
+                                  victron::formatPower(in),
+                                  live && rssi ? std::to_string(rssi) + " dBm" : "--",
+                                  victron::formatAmps(out),
+                                  victron::formatPower(out)};
+    // An alarm is in amber, and in smaller type so that its words fit.
+    const bool alarm = live && r.alarm != 0;
+    const lv_font_t* alarmFont = alarm ? F14 : F20;
+    if (alarmFont != g_shuntAlarmFont) {
+      g_shuntAlarmFont = alarmFont;
+      lv_obj_set_style_text_font(g_shuntVal[5], alarmFont, 0);
+    }
+    for (int i = 0; i < 11; ++i) shuntText(20 + i, g_shuntVal[i], text[i]);
+    const uint32_t alarmColor = alarm ? C_AMBER : C_TEXT;
+    if (alarmColor != g_shuntColor[5]) {
+      g_shuntColor[5] = alarmColor;
+      lv_obj_set_style_text_color(g_shuntVal[5], lv_color_hex(alarmColor), 0);
+    }
+    shuntText(31, g_shuntAuxName, victron::auxName(r));
     return;
   }
 
@@ -320,6 +432,7 @@ void shuntRender() {
   shuntText(10, g_shuntIn, !watts ? "-- W" : std::to_string(*watts > 0 ? *watts : 0) + " W");
   shuntText(11, g_shuntOut, !watts ? "-- W" : std::to_string(*watts < 0 ? -*watts : 0) + " W");
   shuntText(12, g_shuntVolts, r.centivolts ? victron::formatVolts(r) : "");
+  battRender();
 }
 
 void shuntStatsShow(bool open) {
@@ -333,7 +446,12 @@ void shuntShow(bool open) {
   if (!g_shunt || open == g_shuntOpen) return;
   if (!open) shuntStatsShow(false);
   g_shuntOpen = open;
-  if (open) shuntRender();  // filled in before it is shown
+  if (open) {
+    battRefresh();
+    shuntRender();  // filled in before it is shown
+  } else {
+    g_battArmedAt = 0;
+  }
   lv_obj_set_hidden(g_shunt, !open);
   lv_obj_set_hidden(g_shuntStatus, !open);
   lv_obj_set_hidden(g_iconCaravan, !open);
@@ -453,7 +571,7 @@ lv_obj_t* shuntPage(lv_obj_t* parent, lv_obj_t** status) {
   lv_obj_t* title = lv_label_create(page);
   lv_obj_set_style_text_font(title, F12, 0);
   lv_obj_set_style_text_color(title, lv_color_hex(C_MUTED), 0);
-  lv_label_set_text(title, "SmartShunt");
+  lv_label_set_text(title, "Caravan");
   lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
   *status = lv_label_create(page);
   lv_obj_set_style_text_font(*status, F12, 0);
@@ -540,29 +658,60 @@ void shuntCreate(lv_obj_t* screen, lv_obj_t* gaugeBox) {
   lv_obj_align(g_shuntOut, LV_ALIGN_TOP_MID, K * 45, K * 150);
   // Battery voltage where the S2000's gauge has its AC button.
   g_shuntVolts = makeLabel(box, F14, C_MUTED, 186);
+  if (victron::protectStatus().configured) {
+    // With a BatteryProtect set up its switch goes there instead; the
+    // voltage is on the list of readings.
+    lv_obj_set_hidden(g_shuntVolts, true);
+    g_battPill = lv_obj_create(box);
+    lv_obj_remove_style_all(g_battPill);
+    lv_obj_set_size(g_battPill, K * 100, K * 28);
+    lv_obj_align(g_battPill, LV_ALIGN_TOP_MID, 0, K * 178);
+    lv_obj_set_style_radius(g_battPill, K * 14, 0);
+    lv_obj_set_style_bg_opa(g_battPill, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(g_battPill, lv_color_hex(C_PILL_OFF), 0);
+    g_battBg = C_PILL_OFF;
+    lv_obj_set_scrollable(g_battPill, false);
+    lv_obj_set_clickable(g_battPill, true);
+    lv_obj_add_event_cb(g_battPill, onBattPill, LV_EVENT_SHORT_CLICKED, nullptr);
+    lv_obj_add_event_cb(g_shunt, onBattCancel, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(screen, onBattCancel, LV_EVENT_PRESSED, nullptr);
+    g_battLbl = lv_label_create(g_battPill);
+    lv_obj_set_style_text_font(g_battLbl, F12, 0);
+    lv_obj_set_style_text_color(g_battLbl, lv_color_hex(C_MUTED), 0);
+    g_battFg = C_MUTED;
+    lv_label_set_text(g_battLbl, "");
+    lv_obj_center(g_battLbl);
+    lv_obj_set_clickable(g_battLbl, false);
+  }
   lv_obj_set_hidden(g_shunt, true);
 
-  // Every reading, in two columns of three: a small name above a large value.
+  // Every reading, laid out like the S2000's list: three columns, a small
+  // name above each value.
   g_shuntStats = shuntPage(screen, &g_shuntStatsStatus);
-  lv_obj_align(g_shuntStatsStatus, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
-  static const char* const NAMES[6] = {"State of charge", "Voltage", "Current", "Power", "Consumed", "Remaining"};
+  g_shuntStatusColor = C_AMBER;
+  static const char* const NAMES[11] = {"Battery",    "Voltage",  "Consumed", "Remaining",   "Aux input", "Alarm",
+                                        "Current in", "Power in", "Signal",   "Current out", "Power out"};
   const int width = lv_display_get_horizontal_resolution(nullptr);
-  const int top = K * 44, rowHeight = (K * 240 - top - K * 4) / 3;
-  for (int i = 0; i < 6; ++i) {
-    const int x = (i % 2) * width / 2 + K * 16, y = top + (i / 2) * rowHeight;
+  const int top = K * 40, rowHeight = (K * 240 - top - K * 4) / 4;
+  for (int i = 0; i < 11; ++i) {
+    const int x = (i % 3) * (width - K * 12) / 3 + K * 12, y = top + (i / 3) * rowHeight;
     lv_obj_t* name = lv_label_create(g_shuntStats);
     lv_obj_set_style_text_font(name, F12, 0);
     lv_obj_set_style_text_color(name, lv_color_hex(C_MUTED), 0);
     lv_label_set_text(name, NAMES[i]);
     lv_obj_set_pos(name, x, y);
+    if (i == 4) g_shuntAuxName = name;
     g_shuntVal[i] = lv_label_create(g_shuntStats);
-    lv_obj_set_style_text_font(g_shuntVal[i], F26, 0);
-    lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(C_TEXT), 0);
-    g_shuntColor[i] = C_TEXT;
+    lv_obj_set_style_text_font(g_shuntVal[i], F20, 0);
+    // What comes in is green and what goes out amber, as on the S2000's list.
+    g_shuntColor[i] = (i == 6 || i == 7) ? C_GREEN : (i >= 9 ? C_AMBER : C_TEXT);
+    lv_obj_set_style_text_color(g_shuntVal[i], lv_color_hex(g_shuntColor[i]), 0);
     lv_label_set_text(g_shuntVal[i], "--");
-    g_shuntShown[i] = "--";
+    g_shuntShown[20 + i] = "--";
     lv_obj_set_pos(g_shuntVal[i], x, y + K * 15);
   }
+  g_shuntShown[31] = "Aux input";
+  g_shuntAlarmFont = F20;
   lv_obj_set_hidden(g_shuntStats, true);
 #else
   (void)screen;
@@ -589,8 +738,8 @@ void onNightSwitch(lv_event_t*) {
 // Everything the S2000 reports (wide screens only): a swipe up on its gauge
 // shows this list and a swipe down goes back.
 lv_obj_t* g_stats = nullptr;  // null on the round panel
-lv_obj_t *g_statsStatus, *g_statsSerial, *g_statsVal[12];
-std::string g_statsShown[14];
+lv_obj_t *g_statsStatus, *g_statsVal[12];
+std::string g_statsShown[13];
 uint32_t g_statsTimeColor = 0;
 bool g_statsOpen = false;
 
@@ -638,7 +787,6 @@ void statsRender(const Snapshot& s) {
     }
   }
   statsText(12, g_statsStatus, status);
-  statsText(13, g_statsSerial, t.serial);
 }
 
 void statsShow(bool open) {
@@ -666,13 +814,11 @@ void statsCreate(lv_obj_t* screen) {
   };
   lv_obj_t* title = small(g_stats, C_MUTED, "S2000");
   lv_obj_align(title, LV_ALIGN_TOP_LEFT, K * 12, K * 11);
-  g_statsSerial = small(g_stats, C_GREY, "");
-  lv_obj_align(g_statsSerial, LV_ALIGN_TOP_LEFT, K * 62, K * 11);
   g_statsStatus = small(g_stats, C_MUTED, "");
   lv_obj_align(g_statsStatus, LV_ALIGN_TOP_RIGHT, K * -12, K * 11);
 
   // Three columns of four readings: a small name above the value.
-  static const char* const NAMES[12] = {"Battery", "Health",   "Temperature", "Remaining", "Charge limits", "Mains connected",
+  static const char* const NAMES[12] = {"Battery", "Health",   "Temperature", "Remaining", "Charge limits", "Mains input",
                                         "AC in",   "Solar in", "Total in",    "AC out",    "USB out",       "Total out"};
   const int width = lv_display_get_horizontal_resolution(nullptr);
   const int top = K * 40, rowHeight = (K * 240 - top - K * 4) / 4;
@@ -950,7 +1096,8 @@ void levelCreate(lv_obj_t* screen) {
 // Wide screens: the SmartShunt, the gauge and the clock sit side by side.
 // Swipe left on the gauge for the clock and right for the SmartShunt; the
 // opposite swipe comes back. On either gauge a swipe up shows that battery's
-// list of readings and a swipe down hides it.
+// list of readings and a swipe down hides it; the two lists are also a swipe
+// apart.
 void onWideGesture(lv_event_t*) {
   if (!g_haveLast || g_last.backlightDimmed) return;  // the touch that woke the screen
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
@@ -968,7 +1115,23 @@ void onWideGesture(lv_event_t*) {
     return;
   }
   if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
-  if (g_statsOpen) return;  // a swipe down leaves the list
+  // The two lists of readings sit side by side as the gauges do: a swipe right
+  // on the S2000's shows the SmartShunt's, and a swipe left comes back.
+  if (g_statsOpen) {
+    if (dir == LV_DIR_RIGHT && g_shunt) {
+      shuntShow(true);
+      shuntStatsShow(true);
+      statsShow(false);
+    }
+    return;
+  }
+  if (g_shuntStatsOpen && !g_levelOpen) {
+    if (dir == LV_DIR_LEFT) {
+      statsShow(true);
+      shuntShow(false);  // closes its list too
+    }
+    return;
+  }
   g_gesture->pressLost();  // a swipe that began on the AC pill is not a tap on it
   const bool canLeave = !g_settingsOpen && g_gesture->state() == AcUi::Idle && g_last.link != LinkState::BindPrompt;
   if (dir == LV_DIR_RIGHT) {
@@ -1306,24 +1469,9 @@ void onStatusClicked(lv_event_t*) {
   }
 }
 
-void onYes(lv_event_t*) { g_gesture->confirmYes(); }
-void onCancel(lv_event_t*) { g_gesture->confirmCancel(); }
+// A touch anywhere but the pill takes back its unconfirmed "Turn off?".
+void onAcCancel(lv_event_t*) { g_gesture->confirmCancel(); }
 
-lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_align_t align, int x, uint32_t bg, lv_event_cb_t cb) {
-  lv_obj_t* b = lv_button_create(parent);
-  lv_obj_set_size(b, K * 90, K * 44);
-  lv_obj_align(b, align, K * (x), K * 40);
-  lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
-  lv_obj_set_style_radius(b, K * 22, 0);
-  lv_obj_set_style_shadow_width(b, 0, 0);
-  lv_obj_t* l = lv_label_create(b);
-  lv_label_set_text(l, text);
-  lv_obj_set_style_text_font(l, F20, 0);
-  lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
-  lv_obj_center(l);
-  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, nullptr);
-  return b;
-}
 }  // namespace
 
 void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, bool clockNight) {
@@ -1475,23 +1623,8 @@ void screenCreate(AcGesture& gesture, ScreenCallbacks cb, bool sleepEnabled, boo
   lv_obj_set_hidden(g_bindOverlay, true);
 
   // AC confirm overlay
-  g_confirm = lv_obj_create(scr);
-  lv_obj_set_size(g_confirm, K * 240, K * 240);
-  lv_obj_center(g_confirm);
-  lv_obj_set_style_radius(g_confirm, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_border_width(g_confirm, 0, 0);
-  lv_obj_set_style_bg_color(g_confirm, lv_color_hex(C_BG), 0);
-  lv_obj_set_scrollable(g_confirm, false);
-  g_confirmQ = lv_label_create(g_confirm);
-  lv_obj_set_style_text_font(g_confirmQ, F20, 0);
-  lv_obj_set_style_text_color(g_confirmQ, lv_color_hex(C_TEXT), 0);
-  lv_label_set_text(g_confirmQ, "Turn AC OFF?");
-  lv_obj_align(g_confirmQ, LV_ALIGN_CENTER, 0, K * -30);
-  g_btnYes = makeButton(g_confirm, "Yes", LV_ALIGN_CENTER, -50, C_GREEN_DARK, onYes);
-  lv_obj_set_style_border_color(g_btnYes, lv_color_hex(C_GREEN), 0);
-  lv_obj_set_style_border_width(g_btnYes, K * 2, 0);
-  g_btnCancel = makeButton(g_confirm, "Cancel", LV_ALIGN_CENTER, 50, C_PANEL, onCancel);
-  lv_obj_set_hidden(g_confirm, true);
+  lv_obj_add_event_cb(scr, onAcCancel, LV_EVENT_PRESSED, nullptr);
+  if (lv_obj_get_parent(scr)) lv_obj_add_event_cb(lv_obj_get_parent(scr), onAcCancel, LV_EVENT_PRESSED, nullptr);
 
   // Settings panel (on top of everything)
   g_settings = lv_obj_create(scr);
@@ -1683,8 +1816,13 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   const std::optional<bool> acOn = s.t ? s.t->acOutputOn : std::nullopt;
   setText(g_pillLbl, 4, std::string(LV_SYMBOL_POWER " ") + acPillText(acOn, s.acCmd));
   const bool acLit = acOn && *acOn && live;
-  setBg(g_pill, g_pillBg, acLit ? C_GREEN_DARK : C_PILL_OFF);
-  if (changed(g_pillFg, acLit ? C_GREEN : C_MUTED)) lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
+  // After a first tap the pill asks, in amber, and a second tap answers.
+  const bool asking = gesture.state() == AcUi::Confirm;
+  if (asking) setText(g_pillLbl, 4, acOn && *acOn ? "Turn off?" : "Turn on?");
+  setBg(g_pill, g_pillBg, asking ? C_AMBER : (acLit ? C_GREEN_DARK : C_PILL_OFF));
+  if (changed(g_pillFg, asking ? C_BG : (acLit ? C_GREEN : C_MUTED))) {
+    lv_obj_set_style_text_color(g_pillLbl, lv_color_hex(g_pillFg), 0);
+  }
 
   // Overlays
   const std::string connText = connectingText(s.link);
@@ -1700,8 +1838,6 @@ void screenRender(const Snapshot& s, AcGesture& gesture, uint32_t nowMs) {
   }
   setHidden(g_bindOverlay, g_bindHidden, s.link != LinkState::BindPrompt);
   if (s.link == LinkState::BindPrompt) setBg(g_bindDot, g_bindDotColor, (nowMs / 500) % 2 ? C_BLUE : C_BG);  // blinks
-  if (gesture.state() == AcUi::Confirm) setText(g_confirmQ, 5, acOn && *acOn ? "Turn AC OFF?" : "Turn AC ON?");
-  setHidden(g_confirm, g_confirmHidden, gesture.state() != AcUi::Confirm);
   (void)connected;
 }
 

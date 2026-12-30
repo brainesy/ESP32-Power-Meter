@@ -13,6 +13,19 @@ is a C++ port of the Python reference in **SolixBLE** by Harvey Lelliott
 
 SolixBLE is distributed under the MIT License. Copyright (c) Harvey Lelliott.
 
+## victron-lorable-remote (MIT)
+
+The messages and connection sequence used to switch a Victron Smart
+BatteryProtect over Bluetooth, in `src/victron/protect.*` and
+`src/victron/protect_link.*`, are ported from **victron-lorable-remote** by
+Roel Broersma, with BatteryProtect register evidence contributed there by
+mraygalaxy.
+
+- https://github.com/roelbroersma/victron-lorable-remote
+
+victron-lorable-remote is distributed under the MIT License.
+Copyright (c) 2026 Roel Broersma.
+
 ## Montserrat (SIL Open Font License 1.1)
 
 `src/fonts/` holds two sizes of Montserrat Medium that LVGL does not ship

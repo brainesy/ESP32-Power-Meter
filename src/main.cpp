@@ -25,6 +25,7 @@
 #include "ui/ac_gesture.hpp"
 #include "ui/model.hpp"
 #include "ui/screen.hpp"
+#include "victron/protect_link.hpp"
 #include "victron/shunt_link.hpp"
 
 #include "freertos/semphr.h"
@@ -334,6 +335,8 @@ extern "C" void app_main() {
   board::boardInit();
   board::displayInit();
   board::touchInit();
+  // Before the screen is built: it shows a switch only when one is set up.
+  victron::protectInit([](bool hold) { g_central.holdScan(hold); });
   {
     ui::ScreenCallbacks scb;
     scb.onTapRepair = [] { post(ble::Event::UserTapRepair); };

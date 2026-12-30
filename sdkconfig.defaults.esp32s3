@@ -40,5 +40,6 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # A second Bluetooth link, to the phone, for the time of day: the gauge
 # advertises as an accessory and stays paired with the phone across restarts.
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
-CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
+# A third, brief one to a Victron BatteryProtect when its switch is used.
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
 CONFIG_BT_NIMBLE_NVS_PERSIST=y

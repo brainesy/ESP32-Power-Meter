@@ -98,7 +98,39 @@ static void test_victron_format_edges() {
   TEST_ASSERT_EQUAL_STRING("128 W", formatPower(r).c_str());
 }
 
+static void test_victron_aux_and_alarm() {
+  Packer p;
+  p.put(0xFFFF, 16);
+  p.put(1324, 16);
+  p.put(0x0004, 16);  // alarm: low state of charge
+  p.put(1284, 16);    // auxiliary input: 12.84 V
+  p.put(0, 2);        // starter battery
+  p.put(0, 22);
+  p.put(0, 20);
+  p.put(500, 10);
+  Reading r;
+  TEST_ASSERT_TRUE(decodeBatteryMonitor(p.bytes, sizeof(p.bytes), r));
+  TEST_ASSERT_TRUE(r.auxKind == AuxKind::StarterVolts);
+  TEST_ASSERT_EQUAL_STRING("Starter battery", auxName(r));
+  TEST_ASSERT_EQUAL_STRING("12.84 V", formatAux(r).c_str());
+  TEST_ASSERT_EQUAL_STRING("Low charge", alarmText(r.alarm));
+  TEST_ASSERT_EQUAL_STRING("None", alarmText(0));
+  // The helper's records have the input switched off.
+  const Packer off = record(246, 1324, 0, 0, 875);
+  TEST_ASSERT_TRUE(decodeBatteryMonitor(off.bytes, sizeof(off.bytes), r));
+  TEST_ASSERT_TRUE(r.auxKind == AuxKind::None);
+  TEST_ASSERT_EQUAL_STRING("Aux input", auxName(r));
+  TEST_ASSERT_EQUAL_STRING("--", formatAux(r).c_str());
+  // A temperature arrives in hundredths of a kelvin.
+  r.auxKind = AuxKind::Temperature;
+  r.aux = 29465;
+  TEST_ASSERT_EQUAL_STRING("21.5\xc2\xb0""C", formatAux(r).c_str());
+  r.aux = 26815;
+  TEST_ASSERT_EQUAL_STRING("-5.0\xc2\xb0""C", formatAux(r).c_str());
+}
+
 void run_victron_tests() {
+  RUN_TEST(test_victron_aux_and_alarm);
   RUN_TEST(test_victron_parse_advert);
   RUN_TEST(test_victron_decode_discharging);
   RUN_TEST(test_victron_decode_missing_values);

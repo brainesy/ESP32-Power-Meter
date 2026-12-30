@@ -17,6 +17,7 @@ void run_format_tests();
 void run_ac_gesture_tests();
 void run_victron_tests();
 void run_level_tests();
+void run_protect_tests();
 void run_button_logic_tests();
 void run_epoch_tests();
 void run_session_tests();
@@ -42,6 +43,7 @@ int main(int, char**) {
   run_ac_gesture_tests();
   run_victron_tests();
   run_level_tests();
+  run_protect_tests();
   run_button_logic_tests();
   run_epoch_tests();
   run_session_tests();

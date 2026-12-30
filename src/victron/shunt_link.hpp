@@ -21,6 +21,8 @@ void shuntInit();
 void shuntOnAdvert(const uint8_t addr[6], int8_t rssi, const uint8_t* mfg, size_t n);
 // The latest state and, when Live or Stale, the latest reading. Any task.
 ShuntState shuntStatus(Reading& out);
+// Signal strength of the last broadcast heard, in dBm; 0 before any.
+int shuntRssi();
 
 }  // namespace victron
 #endif
